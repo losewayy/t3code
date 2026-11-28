@@ -245,6 +245,7 @@ const make = Effect.gen(function* () {
         const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
         yield* onStep("prune-events");
         const summary = yield* maintenance.pruneEventStore();
+        yield* maintenance.purgeDeleted();
         yield* onStep("vacuum");
         // VACUUM is required to enable incremental auto_vacuum on existing databases.
         yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;

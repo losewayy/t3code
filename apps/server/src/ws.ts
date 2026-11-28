@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -107,6 +108,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  ServerSelfUpdateError,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -224,6 +226,7 @@ import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/Atta
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
+import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
@@ -1593,8 +1596,18 @@ export const layerWsRpc = (
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
+      const layoutCommandApprovalWrites =
+        yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      // This build advertises no server self-update capability; never execute one over RPC.
+      // A mocked environment in tests may not implement the descriptor, which stays disabled.
+      const descriptor = yield* Effect.exit(serverEnvironment.getDescriptor);
+      const serverUpdateEnabled =
+        Exit.isSuccess(descriptor) && descriptor.value.capabilities.serverSelfUpdate !== undefined;
+      const serverUpdateDisabled = Effect.fail(
+        new ServerSelfUpdateError({ reason: "Server updates are disabled in this build." }),
+      );
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
@@ -1640,9 +1653,11 @@ export const layerWsRpc = (
             };
       // A project's layout command is its owner's code: only a session that may already run
       // commands on the host has it run from a worktree request.
-      const projectCommands =
+      const projectCommands: TaskFolders.ProjectCommands =
         currentSession.scopes.includes(AuthOrchestrationOperateScope) ||
-        currentSession.scopes.includes(AuthTerminalOperateScope);
+        currentSession.scopes.includes(AuthTerminalOperateScope)
+          ? "permitted"
+          : "request-not-permitted";
       const authorizeEffect = <A, E, R>(
         requiredScope: AuthEnvironmentScope,
         effect: Effect.Effect<A, E, R>,
@@ -2572,6 +2587,16 @@ export const layerWsRpc = (
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
             }
+            if (input.limitsOnly === true) {
+              yield* Effect.all(
+                [
+                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  providerRegistry.refreshUsageLimits(input.instanceId),
+                ],
+                { concurrency: "unbounded", discard: true },
+              );
+              return { providers: [] };
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,
@@ -2770,10 +2795,17 @@ export const layerWsRpc = (
         [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
         [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),
         [WS_METHODS.providerInstallRemove]: (input) => providerInstallation.remove(input),
-        [WS_METHODS.serverUpdateServer]: (input) => serverSelfUpdate.update(input),
+        [WS_METHODS.serverUpdateServer]: (input) =>
+          serverUpdateEnabled ? serverSelfUpdate.update(input) : serverUpdateDisabled,
         [WS_METHODS.serverGetNpmRelease]: (input) => npmRelease.get(input),
         [WS_METHODS.serverUpdateServerWithProgress]: (input) =>
-          ServerSelfUpdate.updateProgressStream(serverSelfUpdate, input),
+          serverUpdateEnabled
+            ? ServerSelfUpdate.updateProgressStream(serverSelfUpdate, input)
+            : Stream.fail(
+                new ServerSelfUpdateError({
+                  reason: "Server updates are disabled in this build.",
+                }),
+              ),
         [WS_METHODS.serverCommitDesktopUpdate]: (input) =>
           serverSelfUpdate.commitDesktopUpdate(input.requestId),
         [WS_METHODS.serverUpsertKeybinding]:
@@ -3169,6 +3201,16 @@ export const layerWsRpc = (
         [WS_METHODS.workspaceTaskFolder]: (input) =>
           taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),
         [WS_METHODS.workspaceAddTaskFolderRepository]: (input) => taskFolders.addRepository(input),
+        [WS_METHODS.workspaceLayoutCommands]: (input) =>
+          taskFolders.layoutCommands(input.projectId),
+        // The one place an approval is recorded: a person's client session, behind the scope.
+        [WS_METHODS.workspaceApproveLayoutCommands]: (input) =>
+          Effect.forEach(
+            input.approvals,
+            (approval) =>
+              layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
+            { discard: true },
+          ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
@@ -3690,8 +3732,15 @@ export const layerWsRpc = (
                 { startImmediately: true },
               );
               yield* Effect.forkScoped(
-                Stream.runForEach(sessions.streamChanges, (change) =>
-                  Queue.offer(liveBuffer, change),
+                Stream.runForEach(
+                  sessions.streamChanges.pipe(
+                    Stream.filter(
+                      (change) =>
+                        change.type !== "clientUpserted" ||
+                        !EnvironmentAuth.isLocalMcpClientSession(change.clientSession),
+                    ),
+                  ),
+                  (change) => Queue.offer(liveBuffer, change),
                 ),
                 { startImmediately: true },
               );

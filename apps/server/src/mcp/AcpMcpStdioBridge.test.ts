@@ -517,4 +517,214 @@ describe("AcpMcpStdioBridge", () => {
       expect(signal?.aborted).toBe(true);
     }),
   );
+
+  it.effect(
+    "re-initializes transparently when a restarted server rejects a stale session with 404",
+    () =>
+      Effect.gen(function* () {
+        const requests: Array<{
+          readonly sessionId: string | null;
+          readonly method: string;
+          readonly id?: unknown;
+        }> = [];
+        let serverEpoch = 1;
+        const input = new NodeStream.PassThrough();
+        const written: Array<string> = [];
+        const fiber = yield* Effect.forkChild(
+          runAcpMcpStdioBridge({
+            endpoint: "http://127.0.0.1:1/mcp",
+            authorization: "Bearer bridge-test",
+            input,
+            output: { write: (chunk) => written.push(chunk) },
+            fetchImplementation: async (_url, init) => {
+              const sessionHeader = new Headers(init?.headers).get("mcp-session-id");
+              const body = JSON.parse(String(init?.body ?? "{}")) as {
+                readonly id?: unknown;
+                readonly method?: string;
+              };
+              const method = body.method ?? "";
+              requests.push({ sessionId: sessionHeader, method, id: body.id });
+              const activeSession = `session-${serverEpoch}`;
+              if (method === "initialize") {
+                return Response.json(
+                  { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } },
+                  { headers: { "mcp-session-id": activeSession } },
+                );
+              }
+              if (sessionHeader !== activeSession) {
+                return new Response("Session not found", { status: 404 });
+              }
+              if (method === "notifications/initialized") {
+                return new Response(null, { status: 202 });
+              }
+              return Response.json({
+                jsonrpc: "2.0",
+                id: body.id,
+                result: { epoch: serverEpoch },
+              });
+            },
+          }),
+        );
+
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call" })}\n`);
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (written.length >= 2) resolve();
+                else setTimeout(check, 10);
+              };
+              check();
+            }),
+        );
+
+        // Simulate desktop restart clearing in-memory MCP sessions, then two concurrent calls.
+        serverEpoch = 2;
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call" })}\n`);
+        input.end();
+        yield* Fiber.join(fiber);
+
+        const responses = written.map(
+          (line) => JSON.parse(line) as { id: number; result?: unknown },
+        );
+        expect(responses).toHaveLength(4);
+        expect(responses.find((r) => r.id === 1)?.id).toBe(1);
+        expect(responses.find((r) => r.id === 2)?.result).toEqual({ epoch: 1 });
+        expect(responses.find((r) => r.id === 3)?.result).toEqual({ epoch: 2 });
+        expect(responses.find((r) => r.id === 4)?.result).toEqual({ epoch: 2 });
+        // Initialize happened once originally and once during coordinated recovery (not twice for concurrent calls).
+        expect(requests.filter((r) => r.method === "initialize")).toHaveLength(2);
+      }),
+  );
+
+  it.effect(
+    "refreshes endpoint and token on port change or 401 when resolveConnection is provided",
+    () =>
+      Effect.gen(function* () {
+        let currentPort = 1;
+        let currentToken = "token-1";
+        let reissuedCount = 0;
+        const input = new NodeStream.PassThrough();
+        const written: Array<string> = [];
+        const resolveCalls: Array<boolean> = [];
+        const fiber = yield* Effect.forkChild(
+          runAcpMcpStdioBridge({
+            resolveConnection: ({ forceReissue }) => {
+              resolveCalls.push(forceReissue);
+              if (forceReissue) {
+                reissuedCount += 1;
+                currentToken = `token-${reissuedCount + 1}`;
+              }
+              return Effect.succeed({
+                endpoint: `http://127.0.0.1:${currentPort}/mcp`,
+                authorization: `Bearer ${currentToken}`,
+              });
+            },
+            input,
+            output: { write: (chunk) => written.push(chunk) },
+            fetchImplementation: async (url, init) => {
+              const headers = new Headers(init?.headers);
+              const body = JSON.parse(String(init?.body ?? "{}")) as {
+                readonly id?: unknown;
+                readonly method?: string;
+              };
+              if (!url.includes(`:${currentPort}/`)) {
+                throw new TypeError("fetch failed");
+              }
+              if (headers.get("authorization") !== `Bearer ${currentToken}`) {
+                return new Response("Unauthorized", { status: 401 });
+              }
+              if (body.method === "initialize") {
+                return Response.json(
+                  { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } },
+                  { headers: { "mcp-session-id": `session-${currentPort}-${currentToken}` } },
+                );
+              }
+              if (body.method === "notifications/initialized") {
+                return new Response(null, { status: 202 });
+              }
+              return Response.json({
+                jsonrpc: "2.0",
+                id: body.id,
+                result: { port: currentPort, token: currentToken },
+              });
+            },
+          }),
+        );
+
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call" })}\n`);
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (written.length >= 2) resolve();
+                else setTimeout(check, 10);
+              };
+              check();
+            }),
+        );
+
+        // Simulate server moving to a new port while preserving SQLite token.
+        currentPort = 2;
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call" })}\n`);
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (written.length >= 3) resolve();
+                else setTimeout(check, 10);
+              };
+              check();
+            }),
+        );
+
+        // Simulate token revocation (HTTP 401) triggering forceReissue.
+        currentToken = "revoked";
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call" })}\n`);
+        input.end();
+        yield* Fiber.join(fiber);
+
+        const responses = written.map(
+          (line) => JSON.parse(line) as { id: number; result?: unknown },
+        );
+        expect(responses.find((r) => r.id === 2)?.result).toEqual({ port: 1, token: "token-1" });
+        expect(responses.find((r) => r.id === 3)?.result).toEqual({ port: 2, token: "token-1" });
+        expect(responses.find((r) => r.id === 4)?.result).toEqual({ port: 2, token: "token-2" });
+        expect(resolveCalls).toContain(true);
+      }),
+  );
+
+  it.effect("forwards t3-tool-exposure when toolExposure is configured on the stdio bridge", () =>
+    Effect.gen(function* () {
+      const seenHeaders: Array<string | null> = [];
+      const input = new NodeStream.PassThrough();
+      const written: Array<string> = [];
+      const bridge = runAcpMcpStdioBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        toolExposure: "deferred-proxy",
+        input,
+        output: {
+          write: (chunk: string) => {
+            written.push(chunk);
+          },
+        },
+        fetchImplementation: async (_url, init) => {
+          seenHeaders.push(
+            new Request("http://127.0.0.1:1/mcp", init).headers.get("t3-tool-exposure"),
+          );
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
+        },
+      });
+      input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+      yield* bridge;
+      expect(seenHeaders).toEqual(["deferred-proxy"]);
+      expect(written).toHaveLength(1);
+    }),
+  );
 });

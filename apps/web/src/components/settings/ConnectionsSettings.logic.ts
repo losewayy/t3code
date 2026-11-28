@@ -329,7 +329,7 @@ export function summarizeAuthorizedClients(
 ): string {
   const parts = [
     resolve(
-      msg("{count, plural, one {{count} client} other {{count} clients}}", {
+      msg("{count, plural, one {{count} authorized session} other {{count} authorized sessions}}", {
         count: sessions.length,
       }),
     ),

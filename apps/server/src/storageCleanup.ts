@@ -48,6 +48,8 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
+import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
@@ -329,9 +331,11 @@ const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
+  const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const sql = yield* SqlClient.SqlClient;
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
@@ -1315,22 +1319,6 @@ const make = Effect.gen(function* () {
         Effect.succeed({ keep: cleanupFailureReason(error), force: false, bytes: null }),
       ),
     );
-    const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
-          SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
-          FROM orchestration_v2_projection_threads t
-          JOIN projection_projects p ON p.project_id = t.project_id
-          WHERE t.deleted_at IS NOT NULL
-        `.pipe(NodeSqliteClient.readOnly);
-    const deletedThreads = (yield* Effect.forEach(deletedRows, (row) =>
-      decodeCleanupThread(row.payload_json).pipe(
-        Effect.map((thread) => ({ ...thread, workspaceRoot: row.workspaceRoot })),
-      ),
-    )).filter((thread) => thread.worktreePath !== null && thread.branch !== null);
-    const snapshot = yield* readThreads();
-    const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-    // Failures are cached too, so one broken repository costs one fetch per sweep.
-    const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
-    const defaultBranches = new Map<string, string | null>();
     // Threads may store one checkout through different symlinked spellings; compare real paths.
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
@@ -1343,6 +1331,36 @@ const make = Effect.gen(function* () {
       canonicalPaths.set(resolved, key);
       return key;
     });
+    const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
+          SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
+          FROM orchestration_v2_projection_threads t
+          JOIN projection_projects p ON p.project_id = t.project_id
+          WHERE t.deleted_at IS NOT NULL
+        `.pipe(NodeSqliteClient.readOnly);
+    // A deleted thread without a branch owns only a scratch folder; any other path is not its own.
+    const deletedThreads = yield* Effect.filter(
+      yield* Effect.forEach(deletedRows, (row) =>
+        decodeCleanupThread(row.payload_json).pipe(
+          Effect.map((thread) => ({ ...thread, workspaceRoot: row.workspaceRoot })),
+        ),
+      ),
+      (thread) =>
+        thread.worktreePath === null
+          ? Effect.succeed(false)
+          : thread.branch !== null
+            ? Effect.succeed(true)
+            : canonical(thread.worktreePath).pipe(
+                Effect.map(
+                  (key) =>
+                    scratchRoot !== null && pathKey(path.dirname(key)) === pathKey(scratchRoot),
+                ),
+              ),
+    );
+    const snapshot = yield* readThreads();
+    const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
+    // Failures are cached too, so one broken repository costs one fetch per sweep.
+    const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
+    const defaultBranches = new Map<string, string | null>();
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
@@ -1673,7 +1691,7 @@ const make = Effect.gen(function* () {
                 root: taskFolder.root,
                 force: false,
                 forget: deleted,
-                projectCommands: TaskFolders.linkRunsProjectCommands(thread.linkOrigin),
+                projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 inspect: (checkout) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
@@ -1926,7 +1944,7 @@ const make = Effect.gen(function* () {
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
               execute: git.execute,
-              run: (args) => cleanupGit(repository, [...args], "git worktree remove"),
+              run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
@@ -2218,6 +2236,18 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    // Git refs and worktrees above still need the deleted rows as tombstones.
+    // Purge last, and only rows whose cleanup effects and fork ancestry allow it.
+    yield* maintenance.purgeDeleted().pipe(
+      Effect.tap((purged) =>
+        purged.deletedThreadCount > 0 || purged.deletedProjectCount > 0
+          ? Effect.logInfo("Purged deleted orchestration data", purged)
+          : Effect.void,
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Purging deleted orchestration data failed", { cause }),
+      ),
+    );
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed = 0;
     for (const entry of entries) {
@@ -2338,6 +2368,22 @@ const make = Effect.gen(function* () {
           Effect.logWarning("Storage cleanup event stream failed", { cause }),
         ),
       ),
+    );
+    // Project deletions are application events, not thread domain events; their tombstone
+    // (and any child thread) still needs a sweep to remove refs/worktrees and purge rows.
+    yield* forkParked(
+      eventStore
+        .streamApplicationEvents({
+          afterSequence: yield* eventStore.latestApplicationSequence,
+        })
+        .pipe(
+          Stream.runForEach((stored) =>
+            "type" in stored && stored.type === "project.deleted" ? requestSweep : Effect.void,
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Storage cleanup project event stream failed", { cause }),
+          ),
+        ),
     );
   });
   yield* start();

@@ -1,0 +1,24 @@
+Notice
+======
+
+This project is an unofficial derivative fork derived from the MIT-licensed
+T3 Code source code, originally copyrighted by T3 Tools, Inc. See the LICENSE
+file for the full MIT License text and copyright notice.
+
+Summary of modifications in this fork:
+- Disabled outbound analytics, OpenTelemetry trace/metric forwarding, cloud relay
+  linking, `cloudflared` tunnel downloads, Clerk authentication, mobile surfaces,
+  and desktop/server auto-updaters so diagnostics, credentials, and state stay
+  local.
+- Restricted provider home scanning and remote pricing/manifest fetches to
+  explicitly configured or manually triggered operations.
+- Added local `t3 mcp-stdio` bridge support with automatic session recovery for
+  external MCP clients.
+- Added physical SQLite projection/FTS5 tombstone cleanup while preserving active
+  Git worktree/thread fork chains, and refined Windows targeted process resource
+  monitoring.
+
+Trademarks:
+The MIT License applies solely to the source code and grants no trademark rights.
+"T3 Code", "T3 Connect", "T3 Tools", and associated marks and icons belong to
+T3 Tools, Inc. See TRADEMARK.md before publishing or distributing builds.

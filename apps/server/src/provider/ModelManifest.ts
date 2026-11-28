@@ -212,7 +212,6 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
-  const serviceScope = yield* Effect.scope;
 
   const cachePath = path.join(config.stateDir, "model-manifest.json");
   let manifest = BUNDLED_MODEL_MANIFEST;
@@ -284,7 +283,8 @@ export const make = Effect.gen(function* () {
     refresh: guardedRefresh,
     forceRefresh: refreshSemaphore.withPermits(1)(refresh(true)),
     refreshOnDemand: refreshSemaphore.withPermits(1)(refresh(false, MANIFEST_ON_DEMAND_TTL_MS)),
-    refreshInBackground: Effect.forkIn(guardedRefresh, serviceScope).pipe(Effect.asVoid),
+    // Never fetch automatically; only a manual on-demand or forced refresh may use the network.
+    refreshInBackground: Effect.void,
   });
 });
 

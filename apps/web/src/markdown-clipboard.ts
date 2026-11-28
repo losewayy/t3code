@@ -107,8 +107,16 @@ function tableSeparatorFor(headerCells: Element[]): string {
   return `| ${markers.join(" | ")} |`;
 }
 
+// Footers render after the body even when the source puts them first.
+function tableRows(table: Element): Element[] {
+  return [
+    ...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr"),
+    ...table.querySelectorAll(":scope > tfoot > tr"),
+  ];
+}
+
 function serializeTable(table: Element): string {
-  const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
+  const rows = tableRows(table);
   if (rows.length === 0) return "";
   const lines: string[] = [];
   let emittedSeparator = false;
@@ -452,7 +460,7 @@ function csvCell(value: string): string {
 }
 
 export function serializeTableElementToCsv(table: Element): string {
-  const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
+  const rows = tableRows(table);
   const lines: string[] = [];
   for (const row of rows) {
     const cells = [...row.children].filter(
@@ -462,6 +470,114 @@ export function serializeTableElementToCsv(table: Element): string {
     lines.push(cells.map((cell) => csvCell(csvCellText(cell))).join(","));
   }
   return lines.join("\n");
+}
+
+// CJK, emoji, flags and keycaps count as two columns: close enough to East Asian Width for chat fonts.
+// The ranges skip nonspacing marks that would make a narrow base look wide.
+const WIDE_GRAPHEME =
+  /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3|[\u1100-\u115f\u2e80-\u3029\u302e-\u3098\u309b-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{16fe3}\u{16ff0}-\u{191d2}\u{1aff0}-\u{1b2fb}\u{20000}-\u{2fffd}\u{30000}-\u{3fffd}]/u;
+let graphemes: Intl.Segmenter | undefined;
+
+function monospaceWidth(text: string): number {
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  let width = 0;
+  for (const { segment } of graphemes.segment(text)) width += WIDE_GRAPHEME.test(segment) ? 2 : 1;
+  return width;
+}
+
+function padToWidth(text: string, width: number, align: string): string {
+  const gap = width - monospaceWidth(text);
+  if (align === "right") return " ".repeat(gap) + text;
+  if (align === "center") {
+    const left = Math.floor(gap / 2);
+    return " ".repeat(left) + text + " ".repeat(gap - left);
+  }
+  return text + " ".repeat(gap);
+}
+
+/**
+ * Space-aligned columns for chat apps. The plain text is a code fence, which WhatsApp and
+ * Slack show monospaced; rich targets (Teams, Slack) paste the HTML flavor as a code block.
+ */
+export function serializeTableElementForChat(table: Element): MarkdownClipboardPayload {
+  // Lay cells onto the grid the table renders, so values after a span stay under their headers.
+  // As in the HTML table model, a row group bounds every rowspan and an empty row still takes a row.
+  // Row groups in document order, with footers last as rendered; consecutive rows directly in
+  // the table form one group.
+  const groups: Element[][] = [];
+  const footers: Element[][] = [];
+  let looseRows: Element[] | undefined;
+  for (const child of table.children) {
+    if (child.tagName === "TR") {
+      if (!looseRows) groups.push((looseRows = []));
+      looseRows.push(child);
+      continue;
+    }
+    looseRows = undefined;
+    if (TABLE_SECTION_TAGS.has(child.tagName)) {
+      const rows = [...child.children].filter((row) => row.tagName === "TR");
+      (child.tagName === "TFOOT" ? footers : groups).push(rows);
+    }
+  }
+  groups.push(...footers);
+  const grid: Array<{ slots: Array<{ text: string; cell: Element }>; hasCells: boolean }> = [];
+  for (const groupRows of groups) {
+    const start = grid.length;
+    for (const _ of groupRows) grid.push({ slots: [], hasCells: false });
+    groupRows.forEach((row, offset) => {
+      const gridRow = grid[start + offset]!;
+      let column = 0;
+      for (const cell of row.children) {
+        if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
+        gridRow.hasCells = true;
+        while (gridRow.slots[column]) column++;
+        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
+        const remaining = groupRows.length - offset;
+        // rowspan="0" runs to the end of its row group.
+        const rowSpan = Math.min(tableCellSpan(cell, "rowSpan", "rowspan") || remaining, remaining);
+        for (let down = 0; down < rowSpan; down++) {
+          for (let across = 0; across < colSpan; across++) {
+            grid[start + offset + down]!.slots[column + across] = {
+              text: down === 0 && across === 0 ? text : "",
+              cell,
+            };
+          }
+        }
+        column += colSpan;
+      }
+    });
+  }
+  const rows = grid.filter((gridRow) => gridRow.hasCells).map((gridRow) => gridRow.slots);
+  if (rows.length === 0) return { text: "", html: "" };
+  const columns = Math.max(...rows.map((gridRow) => gridRow.length));
+  const texts = rows.map((gridRow) =>
+    Array.from({ length: columns }, (_, column) => gridRow[column]?.text ?? ""),
+  );
+  const widths = Array.from({ length: columns }, (_, column) =>
+    Math.max(1, ...texts.map((cells) => monospaceWidth(cells[column] ?? ""))),
+  );
+  const aligns = widths.map((_, column) => {
+    const header = rows[0]?.[column]?.cell as HTMLElement | undefined;
+    return header?.style?.textAlign || header?.getAttribute("align") || "";
+  });
+  const line = (cells: string[]) =>
+    widths
+      .map((width, column) => padToWidth(cells[column] ?? "", width, aligns[column] ?? ""))
+      .join("  ")
+      .trimEnd();
+  const [header = [], ...body] = texts;
+  const lines = [
+    line(header),
+    widths.map((width) => "-".repeat(width)).join("  "),
+    ...body.map(line),
+  ];
+  const aligned = lines.join("\n");
+  const fence = codeFenceFor(aligned);
+  return {
+    text: `${fence}\n${aligned}\n${fence}`,
+    html: `<meta charset="utf-8"><pre>${escapeHtml(aligned)}</pre>`,
+  };
 }
 
 const TABLE_SECTION_TAGS = new Set(["THEAD", "TBODY", "TFOOT"]);
@@ -608,12 +724,19 @@ function parseTableSpan(value: string | null): number {
   return Number.isNaN(span) || span < 0 ? 1 : span;
 }
 
+// The DOM normalizes spans; the attribute fallback covers non-DOM callers.
+function tableCellSpan(
+  cell: Element,
+  property: "colSpan" | "rowSpan",
+  attribute: "colspan" | "rowspan",
+): number {
+  const span = (cell as Partial<HTMLTableCellElement>)[property];
+  return typeof span === "number" ? span : parseTableSpan(cell.getAttribute(attribute));
+}
+
 function htmlSpanAttributes(cell: Element): string {
-  // The DOM normalizes spans; the attribute fallback covers non-DOM callers.
-  const { colSpan, rowSpan } = cell as Partial<HTMLTableCellElement>;
-  const columns =
-    typeof colSpan === "number" ? colSpan : parseTableSpan(cell.getAttribute("colspan"));
-  const rows = typeof rowSpan === "number" ? rowSpan : parseTableSpan(cell.getAttribute("rowspan"));
+  const columns = tableCellSpan(cell, "colSpan", "colspan");
+  const rows = tableCellSpan(cell, "rowSpan", "rowspan");
   let attributes = columns > 1 ? ` colspan="${columns}"` : "";
   // rowspan="0" runs to the end of its section.
   if (rows !== 1) attributes += ` rowspan="${rows}"`;
@@ -716,11 +839,29 @@ function sanitizedHtmlFrom(container: Element): string {
   return `<meta charset="utf-8">${container.innerHTML}`;
 }
 
+const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
+
 function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
   return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
 }
 
-// An endpoint can clone empty item wrappers at any nesting depth.
+function enclosingWrappers(node: Node): Element[] {
+  if (isList(node)) return [node];
+  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  const wrappers: Element[] = [];
+  for (let current: Element | null = node; current; current = current.parentElement) {
+    if (!TABLE_CONTAINERS.has(current.tagName)) return [];
+    wrappers.push(current);
+    if (current.tagName === "TABLE") return wrappers;
+  }
+  return [];
+}
+
+const hasTableContent = (element: Element): boolean =>
+  Boolean(element.textContent?.trim()) ||
+  element.querySelector("img, [data-markdown-copy], input") !== null;
+
+// An endpoint can clone empty item or table wrappers at any nesting depth.
 function emptyListBoundary(
   ancestor: Node,
   node: Node,
@@ -749,6 +890,13 @@ function emptyListBoundary(
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
+    } else if (
+      node instanceof Element &&
+      ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
+        ? hasTableContent(node)
+        : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
+    ) {
+      boundary = node;
     }
     remaining = next(node);
     node = node.parentNode;
@@ -756,7 +904,7 @@ function emptyListBoundary(
   return boundary;
 }
 
-/** Clones the selection and restores the markers shown for its copied list items. */
+/** Clones the selection and restores enclosing list markers and table wrappers. */
 function cloneWithListMarkers(range: Range, container: Element): void {
   const originalAncestor = range.commonAncestorContainer;
   const start = emptyListBoundary(
@@ -772,16 +920,16 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (end) range.setEndBefore(end);
   }
   const ancestor = range.commonAncestorContainer;
-  const withinList = isList(ancestor);
+  const wrappers = enclosingWrappers(ancestor);
   container.appendChild(range.cloneContents());
-  if (withinList) {
-    // Items copied within one list clone without the list around them.
-    const list = ancestor.cloneNode(false) as Element;
-    list.append(...container.childNodes);
-    container.replaceChildren(list);
+  // Items or table rows copied within one container clone without their enclosing wrapper tags.
+  for (const wrapper of wrappers) {
+    const copy = wrapper.cloneNode(false) as Element;
+    copy.append(...container.childNodes);
+    container.replaceChildren(copy);
   }
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
-  const top = withinList ? ancestor.parentNode : ancestor;
+  const top = wrappers.at(-1)?.parentNode ?? ancestor;
   const chain: Node[] = [];
   for (let node: Node | null = range.startContainer; node && node !== top; node = node.parentNode) {
     chain.unshift(node);
@@ -810,6 +958,10 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (shown && cloned && shown.number !== cloned.number) {
       clone.setAttribute("start", String(shown.number));
     }
+  }
+  if (wrappers.at(-1)?.tagName === "TABLE") {
+    const cells = container.querySelectorAll("th, td");
+    if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
 }
 

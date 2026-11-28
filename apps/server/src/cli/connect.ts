@@ -6,9 +6,7 @@ import {
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
-import { RelayOkResponse } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -24,7 +22,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -34,7 +32,6 @@ import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
-import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
@@ -44,7 +41,6 @@ import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -410,30 +406,9 @@ const logCloudDisconnectFailure = (
     }),
   );
 
-const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
-  const tokens = yield* CliTokenManager.CloudCliTokenManager;
-  const token = yield* tokens.getExisting;
-  if (Option.isNone(token)) {
-    return { status: "not-authenticated" } satisfies RelayUnlinkResult;
-  }
-
-  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
-  const environmentId = yield* environment.getEnvironmentId;
-  const relayUrl = yield* relayUrlConfig;
-  const httpClient = yield* HttpClient.HttpClient;
-  const response = yield* HttpClientRequest.delete(
-    `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
-  ).pipe(
-    HttpClientRequest.bearerToken(token.value.accessToken),
-    httpClient.execute,
-    Effect.flatMap(filterRelayResponse),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
-    withRelayClientTracing,
-  );
-  return response.ok
-    ? ({ status: "revoked" } satisfies RelayUnlinkResult)
-    : ({ status: "not-linked" } satisfies RelayUnlinkResult);
-});
+// This build has no relay, so there is no environment record to revoke.
+const unlinkRelayEnvironment = () =>
+  Effect.succeed({ status: "not-linked" } satisfies RelayUnlinkResult);
 
 /**
  * Prints the local disconnect outcome, then whether the relay record was revoked.

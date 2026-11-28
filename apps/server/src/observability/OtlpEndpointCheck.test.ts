@@ -71,6 +71,20 @@ const check = (input: Parameters<OtlpEndpointCheck.OtlpEndpointCheck["Service"][
   });
 
 describe("OtlpEndpointCheck", () => {
+  it.effect("does not contact a collector when export is disabled", () => {
+    const url = "http://127.0.0.1:4318/v1/logs";
+    const { requests, layer } = checkWith(200, {
+      otlpLogsUrl: url,
+      otelEnvironment: { ...OtelEnvironment.none, disabled: true },
+    });
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* check({ signal: "logs", url }), {
+        _tag: "Unreachable",
+        timedOut: false,
+      });
+      assert.isEmpty(requests);
+    }).pipe(Effect.provide(layer));
+  });
   it.effect("keeps T3 credentials paired with each running signal endpoint", () => {
     const signalExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
     const { requests, layer } = checkWith(200, {

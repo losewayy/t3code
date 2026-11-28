@@ -90,6 +90,10 @@ export function useAvailableSettingsSearchItems() {
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
     hasAgentFeedbackEnvironment,
+    hasTelemetryExportEnvironment: environments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.otlpEndpointCheck === true,
+    ),
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,

@@ -36,6 +36,8 @@ import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
+import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -337,6 +339,7 @@ const cleanupFixture = (
     worktreeOnDelete: true,
   },
   sqlOverride?: SqlClient.SqlClient,
+  maintenanceOverride?: ProjectionMaintenance.ProjectionMaintenanceV2["Service"],
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -481,6 +484,22 @@ const cleanupFixture = (
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
+      Effect.provideService(
+        ProjectionMaintenance.ProjectionMaintenanceV2,
+        maintenanceOverride ?? {
+          pruneEventStore: () =>
+            Effect.succeed({
+              deletedEventCount: 0,
+              deletedReceiptCount: 0,
+              reclaimableBytes: 0,
+            }),
+          purgeDeleted: () => Effect.succeed({ deletedThreadCount: 0, deletedProjectCount: 0 }),
+        },
+      ),
+      Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+        latestApplicationSequence: Effect.succeed(0),
+        streamApplicationEvents: () => Stream.empty,
+      } as unknown as OrchestrationEventStore.OrchestrationEventStore["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
         sqlOverride ??
@@ -701,7 +720,13 @@ const legacyCheckpointRef = (threadId: string, turn: number) =>
 const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+  // The real purge runs at the end of each sweep, against the same in-memory database.
+  const maintenanceContext = yield* Layer.build(ProjectionMaintenance.layer);
+  const maintenance = Context.get(
+    maintenanceContext,
+    ProjectionMaintenance.ProjectionMaintenanceV2,
+  );
+  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql, maintenance);
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -771,7 +796,7 @@ describe("checkpoint ref cleanup", () => {
   it.live("prunes refs owned by deleted threads after their worktree is removed", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, repo, worktree, command, addThread, listRefs } =
+        const { service, repo, sql, worktree, command, addThread, listRefs } =
           yield* checkpointCleanupFixture();
         yield* addThread("deleted", { deleted: true });
         yield* addThread("imported-deleted", { deleted: true, legacyOnly: true });
@@ -785,6 +810,11 @@ describe("checkpoint ref cleanup", () => {
         yield* command(repo, ["worktree", "remove", worktree]);
         yield* service.runNow;
         expect(yield* listRefs()).toEqual(retained.sort());
+        // The sweep's purge physically removed only the deleted thread's rows.
+        const remaining = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id
+        `;
+        expect(remaining.map((row) => row.thread_id)).toEqual(["active", "archived"]);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
@@ -798,9 +828,21 @@ describe("checkpoint ref cleanup", () => {
         const child = yield* addThread("child", { archived: true, source: "intermediate" });
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([...root, ...intermediate, ...child].sort());
+        // A live descendant keeps every source tombstone and its inherited history.
+        expect(
+          (yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id
+          `).map((row) => row.thread_id),
+        ).toEqual(["child", "intermediate", "root"]);
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = 'deleted' WHERE thread_id = 'child'`;
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
+        expect(
+          (yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+            WHERE thread_id IN ('root', 'intermediate', 'child')
+          `)[0]?.count,
+        ).toBe(0);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
@@ -823,9 +865,21 @@ describe("checkpoint ref cleanup", () => {
         })}`;
         yield* service.runNow;
         expect(yield* listRefs()).toEqual(refs.toSorted());
+        expect(
+          (yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+            WHERE thread_id = 'capturing'
+          `)[0]?.count,
+        ).toBe(1);
         yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'`;
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
+        expect(
+          (yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+            WHERE thread_id = 'capturing'
+          `)[0]?.count,
+        ).toBe(0);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
@@ -1041,7 +1095,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         branch: "task",
         projectStart: { refName: "main", baseRefName: "main" },
         startFromOrigin: false,
-        projectCommands: true,
+        projectCommands: "permitted",
       });
       const root = taskFolder.root;
       // A nested worktree's uncommitted work must survive its thread's cleanup.
@@ -1975,6 +2029,33 @@ describe("deleted thread worktrees", () => {
       const fixture = yield* cleanupFixture();
       const reads = yield* stopSessionAfterStartupSweep(fixture, ThreadId.make("thread-1"));
       expect(reads, "a live thread's stopped session re-read every thread").toBe(0);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("removes a deleted No project thread's scratch folder", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: true,
+        worktreeKeepWhen: "tracked-changes",
+      });
+      const scratchRoot = `${fixture.config.baseDir}/scratch`;
+      const folder = `${scratchRoot}/quiet-otter`;
+      yield* fixture.fs.makeDirectory(folder, { recursive: true });
+      yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+      fixture.setProjectRoots([scratchRoot]);
+      fixture.setStoredWorktreePaths([]);
+      fixture.setThreads([]);
+      fixture.setDeletedThreads([
+        shell({ worktreePath: folder, branch: null, deletedAt: at(-DAY_MS) }),
+      ]);
+      const report = yield* fixture.service.runNow;
+      expect(report.entries).toEqual([
+        expect.objectContaining({ path: folder, outcome: "removed" }),
+      ]);
+      expect(yield* fixture.fs.exists(folder)).toBe(false);
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 

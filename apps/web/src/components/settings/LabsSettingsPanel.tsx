@@ -351,6 +351,10 @@ function AgentFeedbackRow() {
   const gt = useGT();
   const m = useMessages();
   const mixed = useScopedSettingsMixed(["agentFeedback"]);
+  const localOnly = connectedEnvironments.some(
+    (environment) =>
+      environment.serverConfig?.environment.capabilities.agentFeedbackLocalOnly === true,
+  );
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
@@ -368,7 +372,11 @@ function AgentFeedbackRow() {
       description={
         mixed
           ? gt("The selected machines use different agent feedback modes.")
-          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
+          : localOnly
+            ? gt(
+                "Local feedback reports stay on the server. You can choose whether to include conversation excerpts.",
+              )
+            : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
       }
       control={
         <Select

@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
+import * as HostProcess from "./HostProcess.ts";
 import * as NetService from "./Net.ts";
 
 const closeServer = (server: NodeNet.Server) =>
@@ -109,6 +110,25 @@ it.layer(NetService.layer)("NetService", (it) => {
         closeServer,
       ),
     );
+
+    // Windows Winsock (SO_REUSEADDR) permits 0.0.0.0 binds alongside a specific LAN IPv4 listener.
+    for (const host of ["0.0.0.0", ""]) {
+      it.effect.skipIf(ownIpv4 === undefined || HostProcess.Platform.defaultValue() === "win32")(
+        `findAvailablePort skips a port a LAN listener holds for wildcard host "${host}"`,
+        () =>
+          Effect.acquireUseRelease(
+            openServer(ownIpv4),
+            (server) =>
+              Effect.gen(function* () {
+                const net = yield* NetService.NetService;
+                const selected = yield* net.findAvailablePort(getPort(server), host);
+                assert.notEqual(selected, getPort(server));
+                assert.equal(yield* net.canListenOnHost(selected, "0.0.0.0"), true);
+              }),
+            closeServer,
+          ),
+      );
+    }
 
     it.effect.skipIf(ownIpv4 === undefined)(
       "findAvailablePort keeps a port that only loopback uses for a specific bind address",

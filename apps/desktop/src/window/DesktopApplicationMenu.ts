@@ -96,7 +96,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is available."))
-          : m(msg("T3 Code {version} is available."), { version: updateState.availableVersion }),
+          : m(msg("T3 Code {version} is available."), {
+              version: updateState.availableVersion,
+            }),
       detail: m(msg("You're running T3 Code {version}."), {
         version: updateState.currentVersion,
       }),

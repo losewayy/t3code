@@ -15,6 +15,7 @@ import {
   mcpClientScopes,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
@@ -42,6 +43,7 @@ import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   type EnvironmentPresentation,
+  useEnvironmentHttpBaseUrl,
   useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
@@ -90,21 +92,17 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
       <WizardPopup>
-        {environment !== null && hasCloudPublicConfig() ? (
-          <Wizard key={environment.environmentId} environment={environment} title={title} />
-        ) : (
+        {environment === null ? (
           <>
             <WizardHeader title={title} />
             <WizardPanel>
-              <GateMessage
-                title={
-                  environment === null
-                    ? gt("Connect to an environment first.")
-                    : gt("T3 Connect is not available in this build.")
-                }
-              />
+              <GateMessage title={gt("Connect to an environment first.")} />
             </WizardPanel>
           </>
+        ) : hasCloudPublicConfig() ? (
+          <Wizard key={environment.environmentId} environment={environment} title={title} />
+        ) : (
+          <LocalMcpWizard key={environment.environmentId} environment={environment} title={title} />
         )}
       </WizardPopup>
     </Dialog>
@@ -164,28 +162,12 @@ function Wizard({
         ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
         ) : step === 1 ? (
-          <section className="space-y-3">
-            <h3 className="text-sm font-medium">{levelsHeading}</h3>
-            <RadioGroup
-              aria-label={levelsHeading}
-              value={access}
-              onValueChange={(value) => setPicked(value as AuthMcpClientAccess)}
-            >
-              {AuthMcpClientAccess.literals.map((level) => (
-                <AccessOption
-                  key={level}
-                  access={level}
-                  selected={level === access}
-                  disabledReason={levels.get(level)}
-                  description={
-                    level === "full-access"
-                      ? gt("Runs commands and edits files without asking")
-                      : null
-                  }
-                />
-              ))}
-            </RadioGroup>
-          </section>
+          <AccessLevelSection
+            heading={levelsHeading}
+            access={access}
+            levels={levels}
+            onSelect={setPicked}
+          />
         ) : choice !== null && (hostedApproval || access !== null) ? (
           <ConnectStep
             environment={environment}
@@ -215,6 +197,222 @@ function Wizard({
           )}
         </WizardFooter>
       ) : null}
+    </>
+  );
+}
+
+/** Shared access-level selector used by both cloud and local MCP flows. */
+function AccessLevelSection({
+  heading,
+  access,
+  levels,
+  onSelect,
+}: {
+  readonly heading: string;
+  readonly access: AuthMcpClientAccess | null;
+  readonly levels: ReadonlyMap<AuthMcpClientAccess, string>;
+  readonly onSelect: (value: AuthMcpClientAccess) => void;
+}) {
+  const gt = useGT();
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-medium">{heading}</h3>
+      <RadioGroup
+        aria-label={heading}
+        value={access}
+        onValueChange={(value) => onSelect(value as AuthMcpClientAccess)}
+      >
+        {AuthMcpClientAccess.literals.map((level) => (
+          <AccessOption
+            key={level}
+            access={level}
+            selected={level === access}
+            disabledReason={levels.get(level)}
+            description={
+              level === "full-access" ? gt("Runs commands and edits files without asking") : null
+            }
+          />
+        ))}
+      </RadioGroup>
+    </section>
+  );
+}
+
+const LOCAL_STDIO_MCP_CONFIG = JSON.stringify(
+  {
+    mcpServers: {
+      "t3-code": {
+        command: "t3",
+        args: ["mcp-stdio"],
+      },
+    },
+  },
+  null,
+  2,
+);
+
+function LocalStdioConfigBlock() {
+  const gt = useGT();
+  const label = gt("MCP config (JSON)");
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    timeout: 1500,
+    target: namedClipboardTarget(label),
+  });
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground">{label}</p>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={gt("Copy config")}
+          onClick={() => copyToClipboard(LOCAL_STDIO_MCP_CONFIG, undefined)}
+        >
+          {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+          <span>{gt("Copy config")}</span>
+        </Button>
+      </div>
+      <pre className="overflow-x-auto rounded-lg border border-border bg-muted/50 px-3 py-2.5 font-mono text-xs leading-relaxed">
+        {LOCAL_STDIO_MCP_CONFIG}
+      </pre>
+    </div>
+  );
+}
+
+function LocalMcpWizard({
+  environment,
+  title,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly title: string;
+}) {
+  const gt = useGT();
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(environment.environmentId);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [showHttp, setShowHttp] = useState(false);
+  const mcpUrl =
+    environment.connection.phase === "connected" && httpBaseUrl !== null
+      ? new URL("/mcp", httpBaseUrl)
+      : null;
+  const canUseStdio =
+    mcpUrl !== null &&
+    isLoopbackHost(mcpUrl.hostname) &&
+    (isElectron
+      ? environment.environmentId === primaryEnvironmentId
+      : isLoopbackHost(location.hostname));
+
+  if (mcpUrl === null) {
+    return (
+      <>
+        <WizardHeader title={title} />
+        <WizardPanel>
+          <GateMessage title={gt("Connect to an environment first.")} />
+        </WizardPanel>
+      </>
+    );
+  }
+  if (showHttp || !canUseStdio) {
+    return (
+      <HttpMcpConnection
+        environment={environment}
+        url={mcpUrl.href}
+        onBack={canUseStdio ? () => setShowHttp(false) : undefined}
+      />
+    );
+  }
+  return (
+    <>
+      <WizardHeader
+        title={gt("Local MCP connection")}
+        description={gt(
+          "Apps on this machine connect with your system account and can call T3 Code tools.",
+        )}
+      />
+      <WizardPanel>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">
+              <T>Local stdio MCP command</T>
+            </p>
+            <CommandBlock command="t3 mcp-stdio" />
+          </div>
+          <LocalStdioConfigBlock />
+          <p className="text-sm text-muted-foreground">
+            <T>To stop an app from connecting, remove this MCP configuration from that app.</T>
+          </p>
+        </div>
+      </WizardPanel>
+      <WizardFooter
+        leading={
+          <Button variant="outline" onClick={() => setShowHttp(true)}>
+            <T>Connect via URL</T>
+          </Button>
+        }
+      >
+        <Button onClick={close}>
+          <T>Done</T>
+        </Button>
+      </WizardFooter>
+    </>
+  );
+}
+
+function HttpMcpConnection({
+  environment,
+  url,
+  onBack,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly url: string;
+  readonly onBack: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const levels = useGrantableLevels(environment);
+  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
+  const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
+
+  return (
+    <>
+      <WizardHeader
+        title={gt("Connect via URL")}
+        description={gt(
+          "Paste this URL into the app. Approve its browser sign-in or use a one-time code to grant access.",
+        )}
+      />
+      <WizardPanel>
+        <div className="space-y-4">
+          <CopyRow label={gt("URL")} value={url} />
+          <AccessLevelSection
+            heading={gt("What can the app do?")}
+            access={access}
+            levels={levels}
+            onSelect={setPicked}
+          />
+          {access !== null ? (
+            <ApprovalCode
+              key={access}
+              environmentId={environment.environmentId}
+              name={environment.label}
+              access={access}
+            />
+          ) : null}
+        </div>
+      </WizardPanel>
+      <WizardFooter
+        leading={
+          onBack === undefined ? (
+            <ManageAccessButton environment={environment} />
+          ) : (
+            <Button variant="outline" onClick={onBack}>
+              <T>Back</T>
+            </Button>
+          )
+        }
+      >
+        <Button onClick={close}>
+          <T>Done</T>
+        </Button>
+      </WizardFooter>
     </>
   );
 }

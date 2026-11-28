@@ -31,6 +31,7 @@ export interface VcsProcessInput {
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
   readonly spawnCwd?: string;
+  readonly windowsShellText?: string;
   readonly stdin?: string;
   readonly onStdoutChunk?: (chunk: Uint8Array) => void;
   readonly onSpawn?: () => void;
@@ -253,6 +254,9 @@ export const make = Effect.gen(function* () {
         args: input.args,
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
+        ...(input.windowsShellText !== undefined
+          ? { windowsShellText: input.windowsShellText }
+          : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
         ...(input.onStdoutChunk !== undefined ? { onStdoutChunk: input.onStdoutChunk } : {}),
         ...(input.onSpawn !== undefined ? { onSpawn: input.onSpawn } : {}),

@@ -1,4 +1,5 @@
 import {
+  NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
@@ -30,7 +31,12 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import {
+  AcpMcpBridgeError,
+  type AcpMcpConnectionTarget,
+  mcpToolSession,
+  type McpToolSession,
+} from "../mcp/AcpMcpStdioBridge.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -245,46 +251,71 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
-/**
- * Signs in as a short-lived MCP client of the running server, the same way an
- * outside agent does, and revokes that session when the command ends.
- */
-export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
+interface LocalMcpSessionHandle {
+  readonly origin: string;
+  readonly token: string;
+}
+
+type LocalMcpResolveError =
+  | ThreadServerNotRunningError
+  | EnvironmentAuth.ServerAuthInvalidCredentialError
+  | EnvironmentAuth.ServerAuthInternalError;
+
+const withLocalMcpContext = Effect.fn("cli.thread.withLocalMcpContext")(function* <A, RunE, R>(
   flags: {
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
   },
-  run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
+  run: (
+    resolveConnection: (options: {
+      readonly forceReissue: boolean;
+    }) => Effect.Effect<LocalMcpSessionHandle, LocalMcpResolveError>,
+  ) => Effect.Effect<A, RunE, R>,
 ) {
+  const fs = yield* FileSystem.FileSystem;
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
   return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+    let activeSession: Effect.Success<
+      ReturnType<typeof environmentAuth.issueMcpClientSession>
+    > | null = null;
+    yield* Effect.addFinalizer(() =>
+      activeSession === null
+        ? Effect.void
+        : environmentAuth.revokeSession(activeSession.sessionId).pipe(Effect.ignore({ log: true })),
     );
-    const session = yield* mcpToolSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
-      clientName: "t3-thread-cli",
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
+    const resolveConnection = Effect.fn("cli.thread.resolveConnection")(function* (options: {
+      readonly forceReissue: boolean;
+    }) {
+      const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      if (Option.isNone(runtimeState)) {
+        return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+      }
+      if (activeSession === null || options.forceReissue) {
+        if (activeSession !== null) {
+          yield* environmentAuth
+            .revokeSession(activeSession.sessionId)
+            .pipe(Effect.ignore({ log: true }));
+          activeSession = null;
+        }
+        activeSession = yield* environmentAuth.issueMcpClientSession({
+          label: flags.clientLabel ?? "t3 thread cli",
+          localCli: true,
+          // The CLI runs as the machine's owner. New threads still start at
+          // the project's default mode, never at this ceiling by default.
+          access: "full-access",
+          peerLink: false,
+          client: { deviceType: "bot" },
+        });
+      }
+      return { origin: runtimeState.value.origin, token: activeSession.token };
+    });
+    return yield* run(resolveConnection);
   }).pipe(
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
@@ -294,6 +325,78 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
     ),
+  );
+});
+
+/**
+ * Signs in as a short-lived MCP client of the running server, the same way an
+ * outside agent does, and revokes that session when the command ends.
+ */
+const withLocalMcpSession = Effect.fn("cli.thread.withLocalMcpSession")(function* <A, E, R>(
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+    readonly clientLabel?: string;
+  },
+  run: (session: LocalMcpSessionHandle) => Effect.Effect<A, E, R>,
+) {
+  return yield* withLocalMcpContext(flags, (resolveConnection) =>
+    resolveConnection({ forceReissue: false }).pipe(Effect.flatMap(run)),
+  );
+});
+
+/**
+ * Resolves `server-runtime.json` and refreshes local MCP credentials lazily so `t3 mcp-stdio`
+ * recovers transparently across server restarts instead of failing with HTTP 404.
+ */
+export const withLocalMcpBridge = Effect.fn("cli.thread.withLocalMcpBridge")(function* <A, E, R>(
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+    readonly clientLabel?: string;
+  },
+  run: (
+    resolveConnection: (options: {
+      readonly forceReissue: boolean;
+    }) => Effect.Effect<AcpMcpConnectionTarget, AcpMcpBridgeError>,
+  ) => Effect.Effect<A, E, R>,
+) {
+  return yield* withLocalMcpContext(flags, (resolveConnection) =>
+    run(({ forceReissue }) =>
+      resolveConnection({ forceReissue }).pipe(
+        Effect.map(({ origin, token }) => ({
+          endpoint: new URL("/mcp", origin).href,
+          authorization: `Bearer ${token}`,
+        })),
+        Effect.mapError(
+          (cause) =>
+            new AcpMcpBridgeError({
+              message: cause instanceof Error ? cause.message : String(cause),
+              cause,
+            }),
+        ),
+      ),
+    ),
+  );
+});
+
+export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+    readonly clientLabel?: string;
+  },
+  run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
+) {
+  return yield* withLocalMcpSession(flags, ({ origin, token }) =>
+    Effect.gen(function* () {
+      const session = yield* mcpToolSession({
+        endpoint: new URL("/mcp", origin).href,
+        authorization: `Bearer ${token}`,
+        clientName: "t3-thread-cli",
+      }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+      return yield* run(makeThreadTools(session, origin));
+    }),
   );
 });
 
@@ -1049,6 +1152,7 @@ const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
   thread: threadArgument,
   messages: Flag.Int("messages").pipe(
+    Flag.withSchema(NonNegativeInt),
     Flag.withDescription("How many of the latest messages to print."),
     Flag.withDefault(10),
   ),

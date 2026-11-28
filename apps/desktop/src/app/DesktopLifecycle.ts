@@ -284,14 +284,20 @@ export const make = DesktopLifecycle.of({
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
       handleBeforeQuit(event, runEffect, quit);
     });
-    yield* electronApp.on("activate", () => {
+    const activateIfNotQuitting = (spanName: string) => {
       void runEffect(
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
           if (yield* Ref.get(state.quitting)) return;
           yield* desktopWindow.activate;
-        }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
+        }).pipe(Effect.withSpan(spanName)),
       );
+    };
+    yield* electronApp.on("activate", () => {
+      activateIfNotQuitting("desktop.lifecycle.activate");
+    });
+    yield* electronApp.on("second-instance", () => {
+      activateIfNotQuitting("desktop.lifecycle.secondInstance");
     });
     yield* electronApp.on("window-all-closed", () => {
       void runEffect(

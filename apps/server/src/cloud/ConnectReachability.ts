@@ -1,50 +1,17 @@
-import * as NodeNet from "node:net";
-
 import {
   connectReachabilityHelpUrl,
   type EnvironmentConnectReachability,
-  formatConnectReachable,
 } from "@t3tools/contracts";
-import { readTailscaleExitNode, type TailscaleExitNode } from "@t3tools/tailscale";
-import * as Clock from "effect/Clock";
+import type { TailscaleExitNode } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
-import * as SynchronizedRef from "effect/SynchronizedRef";
-import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
-// cloudflared finds the edge through the SRV record `_v2-origintunneld._tcp.argotunnel.com`,
-// which names these two hosts on port 7844. QUIC and HTTP/2 both use that port.
-const TUNNEL_EDGE_HOSTS = ["region1.v2.argotunnel.com", "region2.v2.argotunnel.com"];
 const TUNNEL_EDGE_PORT = 7844;
-const EDGE_CONNECT_TIMEOUT = Duration.seconds(5);
-const ENDPOINT_REQUEST_TIMEOUT = Duration.seconds(10);
-const ERROR_BODY_READ_TIMEOUT = Duration.seconds(2);
-// An IP literal, so the answer does not come from this machine's DNS, over HTTPS because
-// some networks intercept port 53.
-const PUBLIC_DNS_OVER_HTTPS = "https://1.1.1.1/dns-query";
-const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
-// cloudflared registers several connections within a few seconds; they are one change.
-const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
-// Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
-const RECHECK_INTERVAL = Duration.minutes(5);
-// cloudflared can keep reporting ready connections the edge already dropped, so its
-// own readiness watch never restarts it. A 530 can also be brief, so restart only once it
-// lasts, and wait longer after each restart that did not help.
-const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
-const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -210,39 +177,6 @@ export function formatReachabilityFailure(result: Unreachable): string {
   ].join("\n");
 }
 
-/** The code of a failed name lookup, or null. getaddrinfo reports more than the DNS codes, such as EBUSY. */
-function dnsLookupErrorCode(error: unknown): string | null {
-  let current = error;
-  for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth++) {
-    const code = "code" in current && typeof current.code === "string" ? current.code : "";
-    if (("syscall" in current && current.syscall === "getaddrinfo") || DNS_ERROR_CODES.has(code)) {
-      return code;
-    }
-    current = "cause" in current ? current.cause : undefined;
-  }
-  return null;
-}
-
-const DNS_ERROR_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME"]);
-// Answers that the name does not exist, which a resolver may have cached. EAI_AGAIN means
-// the resolver did not answer. glibc behind systemd-resolved can report NXDOMAIN as EBUSY.
-const NOT_FOUND_CODES = new Set(["ENOTFOUND", "EAI_NONAME", "EBUSY"]);
-
-const DnsJsonAnswer = Schema.Struct({ Status: Schema.Number });
-
-const canOpenTcp = (host: string, port: number) =>
-  Effect.callback<boolean>((resume) => {
-    const socket = NodeNet.connect({ host, port });
-    const finish = (connected: boolean) => {
-      socket.destroy();
-      resume(Effect.succeed(connected));
-    };
-    socket.setTimeout(Duration.toMillis(EDGE_CONNECT_TIMEOUT), () => finish(false));
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-    return Effect.sync(() => socket.destroy());
-  });
-
 export class ConnectReachability extends Context.Service<
   ConnectReachability,
   {
@@ -252,250 +186,20 @@ export class ConnectReachability extends Context.Service<
   }
 >()("t3/cloud/ConnectReachability") {}
 
-const make = Effect.gen(function* () {
-  const runtime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const httpClient = yield* HttpClient.HttpClient;
-  // `order` ranks checks by start, so a slow older one cannot replace a newer result.
-  const latestRef = yield* Ref.make(
-    Option.none<{ readonly order: number; readonly result: EnvironmentConnectReachability }>(),
-  );
-  const checkCounter = yield* Ref.make(0);
-  // Checks update this as they finish, even when a newer check already did. A dead streak
-  // or a restart backoff that began before a healthy check no longer counts.
-  const lastHealthyOrder = yield* Ref.make(0);
-  const deadConnectorRef = yield* SynchronizedRef.make<{
-    readonly streak: {
-      readonly pid: number;
-      readonly since: number;
-      readonly order: number;
-    } | null;
-    readonly restartAfterMillis: number;
-    readonly restartOrder: number;
-  }>({
-    streak: null,
-    restartAfterMillis: Duration.toMillis(DEAD_CONNECTOR_RESTART_AFTER),
-    restartOrder: 0,
-  });
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const scope = yield* Scope.Scope;
-  const readExitNode = readTailscaleExitNode.pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.orElseSucceed(() => null),
-  );
-
-  // DNS JSON status 0 is NOERROR (the name exists, even with no A record) and 3 is NXDOMAIN.
-  const existsInPublicDns = Effect.fn("ConnectReachability.existsInPublicDns")(
-    function* (hostname: string) {
-      const response = yield* httpClient.get(PUBLIC_DNS_OVER_HTTPS, {
-        urlParams: { name: hostname, type: "A" },
-        headers: { accept: "application/dns-json" },
-      });
-      const { Status } = yield* HttpClientResponse.schemaBodyJson(DnsJsonAnswer)(response);
-      return Status === 0 ? true : Status === 3 ? false : null;
-    },
-    Effect.scoped,
-    Effect.timeoutOption(PUBLIC_DNS_TIMEOUT),
-    Effect.map(Option.getOrNull),
-    Effect.orElseSucceed(() => null),
-  );
-
-  const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(
-    function* (hostname: string) {
-      const response = yield* httpClient
-        .get(`https://${hostname}/.well-known/t3/environment`, { acceptJson: true })
-        .pipe(Effect.timeoutOption(ENDPOINT_REQUEST_TIMEOUT));
-      if (Option.isNone(response)) return { kind: "timeout" } satisfies EndpointProbe;
-      const { status } = response.value;
-      if (status !== 530) return { kind: "status", status } satisfies EndpointProbe;
-      // Cloudflare's error page is HTML unless the client accepts JSON, which carries
-      // `"error_code":1033`. Clients that send no User-Agent get `error code: 1033`.
-      const body = yield* response.value.text.pipe(
-        Effect.timeoutOption(ERROR_BODY_READ_TIMEOUT),
-        Effect.orElseSucceed(() => Option.none<string>()),
-      );
-      const code = /error[_ ]code"?:\s*(\d{4})/i.exec(Option.getOrElse(body, () => ""))?.[1];
-      return (
-        code === undefined
-          ? { kind: "status", status }
-          : { kind: "status", status, cloudflareError: code }
-      ) satisfies EndpointProbe;
-    },
-    Effect.scoped,
-    (effect, hostname) =>
-      effect.pipe(
-        Effect.catch((error) => {
-          const code = dnsLookupErrorCode(error);
-          if (code === null) return Effect.succeed<EndpointProbe>({ kind: "network_error" });
-          if (!NOT_FOUND_CODES.has(code))
-            return Effect.succeed<EndpointProbe>({ kind: "dns_failed" });
-          return existsInPublicDns(hostname).pipe(
-            Effect.map((existsPublicly): EndpointProbe =>
-              existsPublicly === null
-                ? { kind: "dns_failed" }
-                : { kind: "dns_failed", existsPublicly },
-            ),
-          );
-        }),
-      ),
-  );
-
-  const gatherFacts = Effect.gen(function* () {
-    const managedTunnelConfigured = Option.isSome(
-      yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(Effect.orElseSucceed(Option.none)),
-    );
-    const connector = managedTunnelConfigured ? yield* runtime.inspectConnector : null;
-    const endpoint =
-      connector?.hostname && connector.readyConnections !== 0
-        ? yield* probeEndpoint(connector.hostname)
-        : null;
-    const facts: ReachabilityFacts = {
-      managedTunnelConfigured,
-      connector,
-      endpoint,
-      edgeReachable: null,
-      exitNode: null,
-    };
-    if (connector === null || (endpoint?.kind === "status" && endpoint.status === 200)) {
-      return facts;
-    }
-    const [edgeResults, exitNode] = yield* Effect.all(
-      [
-        Effect.forEach(TUNNEL_EDGE_HOSTS, (host) => canOpenTcp(host, TUNNEL_EDGE_PORT), {
-          concurrency: "unbounded",
-        }),
-        readExitNode,
-      ],
-      { concurrency: 2 },
-    );
-    return { ...facts, edgeReachable: edgeResults.some(Boolean), exitNode };
-  });
-
-  const isLatest = (order: number) =>
-    Ref.get(latestRef).pipe(
-      Effect.map((latest) => Option.isNone(latest) || latest.value.order <= order),
-    );
-
-  // Runs inside the check span; the runtime restart has its own. Returns the streak a dead
-  // connector just started and when to confirm it.
-  const restartDeadConnector = Effect.fnUntraced(function* (
-    facts: ReachabilityFacts,
-    result: EnvironmentConnectReachability,
-    order: number,
-  ) {
-    const now = yield* Clock.currentTimeMillis;
-    const { connector } = facts;
-    const dead =
-      result.status === "unreachable" &&
-      result.cause === "no_connector" &&
-      connector !== null &&
-      (connector.readyConnections ?? 0) > 0
-        ? connector
-        : null;
-    return yield* SynchronizedRef.modifyEffect(deadConnectorRef, (current) =>
-      Effect.gen(function* () {
-        const healthy = yield* Ref.get(lastHealthyOrder);
-        const state = {
-          streak: current.streak && current.streak.order > healthy ? current.streak : null,
-          restartAfterMillis:
-            current.restartOrder > healthy
-              ? current.restartAfterMillis
-              : Duration.toMillis(DEAD_CONNECTOR_RESTART_AFTER),
-          restartOrder: current.restartOrder,
-        };
-        if (!(yield* isLatest(order))) return [null, state] as const;
-        if (dead === null) return [null, { ...state, streak: null }] as const;
-        if (state.streak?.pid !== dead.pid) {
-          const started = { ...state, streak: { pid: dead.pid, since: now, order } };
-          return [{ order, after: Duration.millis(state.restartAfterMillis) }, started] as const;
-        }
-        if (now - state.streak.since < state.restartAfterMillis) return [null, state] as const;
-        // Checks can invalidate the streak while this request waits for the runtime's lock.
-        const streakOrder = state.streak.order;
-        const stillDead = Effect.gen(function* () {
-          if (!(yield* isLatest(order))) return false;
-          return (yield* Ref.get(lastHealthyOrder)) < streakOrder;
-        });
-        if (!(yield* runtime.restartConnector(dead.pid, stillDead))) {
-          return [null, state] as const;
-        }
-        const restarted = {
-          streak: null,
-          restartAfterMillis: Math.min(
-            state.restartAfterMillis * 2,
-            Duration.toMillis(DEAD_CONNECTOR_RESTART_AFTER_MAX),
-          ),
-          restartOrder: order,
-        };
-        return [null, restarted] as const;
-      }),
-    );
-  });
-
-  const check: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
-    const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
-    const facts = yield* gatherFacts;
-    const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
-    if (result.status === "reachable") {
-      yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
-    }
-    const previous = yield* Ref.modify(latestRef, (current) =>
-      Option.isSome(current) && current.value.order > order
-        ? [null, current]
-        : [current, Option.some({ order, result })],
-    );
-    if (previous === null) return result;
-    const started = yield* restartDeadConnector(facts, result, order);
-    // Nothing else would look again until the next periodic check.
-    if (started !== null) {
-      const confirm = SynchronizedRef.get(deadConnectorRef).pipe(
-        Effect.flatMap(({ streak }) =>
-          streak?.order === started.order ? Effect.suspend(() => check) : Effect.void,
-        ),
-      );
-      yield* Effect.sleep(started.after).pipe(Effect.andThen(confirm), Effect.forkIn(scope));
-    }
-    const changed = Option.match(previous, {
-      onNone: () => true,
-      onSome: ({ result: last }) =>
-        last.status !== result.status ||
-        (last.status === "unreachable" &&
-          result.status === "unreachable" &&
-          last.cause !== result.cause),
-    });
-    if (!changed || (result.status === "unreachable" && result.cause === "not_linked")) {
-      return result;
-    }
-    if (result.status === "unreachable") {
-      // A connector that has not connected yet is usually still starting; the
-      // runtime restarts it, and an unreachable edge is reported as its own cause.
-      const log = result.cause === "connector_not_ready" ? Effect.logWarning : Effect.logError;
-      yield* log(`\n${formatReachabilityFailure(result)}`).pipe(
-        Effect.annotateLogs({ cause: result.cause }),
-      );
-    } else {
-      yield* Effect.logInfo(
-        `T3 Connect is reachable from other devices. ${formatConnectReachable(result)}`,
-      );
-    }
-    return result;
-  }).pipe(Effect.withSpan("ConnectReachability.check"));
-
-  yield* runtime.readinessChanged.pipe(
-    Stream.debounce(READINESS_CHANGE_DEBOUNCE),
-    Stream.runForEach(() => check),
-    Effect.forkScoped,
-  );
-  yield* Effect.sleep(RECHECK_INTERVAL).pipe(
-    Effect.andThen(check),
-    Effect.forever,
-    Effect.forkScoped,
-  );
-
-  return ConnectReachability.of({
-    check,
-    latest: Ref.get(latestRef).pipe(Effect.map(Option.map(({ result }) => result))),
-  });
-});
+// This build runs no tunnel and probes no DNS, relay, or edge endpoint. A check
+// answers at once, reporting the environment unreachable because nothing is linked.
+const make = Effect.succeed(
+  ConnectReachability.of({
+    check: Effect.map(DateTime.now, (now) => ({
+      status: "unreachable" as const,
+      checkedAt: DateTime.formatIso(now),
+      cause: "not_linked" as const,
+      reason: "T3 Connect is disabled in this build.",
+      hint: null,
+      fix: "Nothing to do: this build stays local.",
+    })),
+    latest: Effect.succeedNone,
+  }),
+);
 
 export const layer = Layer.effect(ConnectReachability, make);

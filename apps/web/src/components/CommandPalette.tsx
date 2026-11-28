@@ -58,7 +58,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
@@ -435,6 +435,7 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const router = useRouter();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
@@ -2082,6 +2083,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
+    const pathnameAtSubmit = router.latestLocation.pathname;
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -2107,6 +2109,10 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    if (router.latestLocation.pathname !== pathnameAtSubmit) {
+      setOpen(false);
+      return;
+    }
     const navigationResult = await settlePromise(() =>
       handleNewThread(scopeProjectRef(input.environmentId, projectId)),
     );
@@ -2156,14 +2162,22 @@ function OpenCommandPaletteDialog(props: {
     if (newProjectFlow === null || !canSubmitNewProject || newProjectSubmittingRef.current) {
       return;
     }
+    const pathnameAtSubmit = router.latestLocation.pathname;
     newProjectSubmittingRef.current = true;
     setIsCreatingNewProject(true);
     const created = await settlePromise(() =>
-      createNewProject({
-        environmentId: newProjectFlow.environmentId,
-        name: newProjectName,
-        publishTo: newProjectPublishes ? newProjectPublishTarget : null,
-      }),
+      createNewProject(
+        {
+          environmentId: newProjectFlow.environmentId,
+          name: newProjectName,
+          publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+        },
+        async (projectRef) => {
+          if (router.latestLocation.pathname === pathnameAtSubmit) {
+            await handleNewThread(projectRef);
+          }
+        },
+      ),
     );
     newProjectSubmittingRef.current = false;
     setIsCreatingNewProject(false);
@@ -2339,6 +2353,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    const pathnameAtSubmit = router.latestLocation.pathname;
     setIsRemoteProjectCloning(true);
     const startResult = await startProjectClone({
       environmentId: addProjectCloneFlow.environmentId,
@@ -2374,6 +2389,7 @@ function OpenCommandPaletteDialog(props: {
       startResult.value.projectId,
     );
     await waitForProject(projectRef, 3_000).catch(() => null);
+    if (router.latestLocation.pathname !== pathnameAtSubmit) return;
     const navigationResult = await settlePromise(() => handleNewThread(projectRef));
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);

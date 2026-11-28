@@ -327,39 +327,43 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
-  it.effect("ignores app activation while quitting", () =>
-    Effect.gen(function* () {
-      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-      let activationCount = 0;
-      const activate = Effect.sync(() => {
-        activationCount += 1;
-      });
-      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-        platform: "darwin",
-        isDevelopment: false,
-      } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const layer = DesktopLifecycle.layer.pipe(
-        Layer.provideMerge(layerElectronApp(appListeners)),
-        Layer.provideMerge(layerElectronTheme),
-        Layer.provideMerge(layerElectronWindow()),
-        Layer.provideMerge(layerDesktopWindow({ activate })),
-        Layer.provideMerge(layerEnvironment),
-        Layer.provideMerge(DesktopShutdown.layer),
-        Layer.provideMerge(DesktopState.layer),
-      );
+  it.effect.each(["activate", "second-instance"] as const)(
+    "activates the window on %s when running and ignores it while quitting",
+    (eventName) =>
+      Effect.gen(function* () {
+        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        let activationCount = 0;
+        const activate = Effect.sync(() => {
+          activationCount += 1;
+        });
+        const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+          platform: eventName === "activate" ? "darwin" : "win32",
+          isDevelopment: false,
+        } as DesktopEnvironment.DesktopEnvironment["Service"]);
+        const layer = DesktopLifecycle.layer.pipe(
+          Layer.provideMerge(layerElectronApp(appListeners)),
+          Layer.provideMerge(layerElectronTheme),
+          Layer.provideMerge(layerElectronWindow()),
+          Layer.provideMerge(layerDesktopWindow({ activate })),
+          Layer.provideMerge(layerEnvironment),
+          Layer.provideMerge(DesktopShutdown.layer),
+          Layer.provideMerge(DesktopState.layer),
+        );
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          const state = yield* DesktopState.DesktopState;
-          yield* lifecycle.register;
-          yield* Ref.set(state.quitting, true);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            const state = yield* DesktopState.DesktopState;
+            yield* lifecycle.register;
 
-          appListeners.get("activate")?.();
+            appListeners.get(eventName)?.();
+            assert.equal(activationCount, 1);
 
-          assert.equal(activationCount, 0);
-        }),
-      ).pipe(Effect.provide(layer));
-    }),
+            yield* Ref.set(state.quitting, true);
+            appListeners.get(eventName)?.();
+            assert.equal(activationCount, 1);
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 });

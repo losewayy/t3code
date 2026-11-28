@@ -1442,7 +1442,10 @@ function DiagnosticsSettingsBody() {
           />
         )}
       </SettingsSection>
-      {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
+      {exportFormEnvironmentId === environmentId &&
+        environment?.serverConfig?.environment.capabilities.otlpEndpointCheck === true && (
+          <TelemetryExportSettings />
+        )}
     </SettingsPageContainer>
   );
 }

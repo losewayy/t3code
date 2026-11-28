@@ -761,7 +761,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           tempDirectory: profileDirectory,
         });
         const runtime = yield* makeAntigravityAcpRuntime({
-          runtimeVersion: expectedVersion,
           spawn: buildAntigravityAcpSpawnInput({
             installation: executable,
             profile,
@@ -1224,7 +1223,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     explicit = false,
   ) {
     if (options.releaseAsset !== undefined || !supported) return;
-    if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
+    if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(false))) return;
     const now = yield* Clock.currentTimeMillis;
     if (!explicit && lastUpdateCheck !== undefined && now - lastUpdateCheck < UPDATE_CHECK_INTERVAL)
       return;

@@ -549,6 +549,37 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
   ]);
 });
 
+it("keeps raw and percent-encoded Windows drive file links through the shared Markdown sanitizer", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
+  const hrefs = (node: Node): Array<string | undefined> => [
+    ...(node.tagName === "a" ? [node.properties?.href] : []),
+    ...(node.children ?? []).flatMap(hrefs),
+  ];
+  const tree = processor.runSync(
+    processor.parse(
+      [
+        "[report.md](<C:%5CUsers%5Ctest%5Creport.md#L7>)",
+        "[lower](c:%5cUsers/test%5creport.md)",
+        "[raw](C:\\Users\\test\\report.md)",
+        "[ref][win]",
+        "",
+        "[win]: <D:%5Cwork%5Creport.md#L12>",
+      ].join("\n"),
+    ),
+  ) as Node;
+  expect(hrefs(tree)).toEqual([
+    "file:///C:/Users/test/report.md#L7",
+    "file:///c:/Users/test/report.md",
+    "file:///C:/Users/test/report.md",
+    "file:///D:/work/report.md#L12",
+  ]);
+});
+
 it("keeps backslashes that CommonMark would read as escapes in prose Windows paths", () => {
   const processor = unified()
     .use(remarkParse)
@@ -595,6 +626,9 @@ it("keeps an image on its own line under a label but leaves inline images inline
     render("**Palette**\n![Palette](/tmp/palette.png)\n**Hero** (dark)\n![Hero](/tmp/hero.png)"),
   ).toBe("Palette<br>\n<img><br>\nHero (dark)<br>\n<img>");
   expect(render("Built [![CI](/ci.svg)](/ci)\nand wrapped")).toBe("Built <img>\nand wrapped");
+  expect(render("**Dialog** (native) ![a](/a.png) ![b](/b.png)")).toBe(
+    "Dialog (native)<br>\n<img> <img>",
+  );
   expect(render("Hard-wrapped\nprose")).toBe("Hard-wrapped\nprose");
 });
 
@@ -937,6 +971,10 @@ it("links complete absolute paths in prose and skips shortened ones", () => {
   expect(links("(see /tmp/claude-1000/...). and /tmp/claude-1000/….")).toEqual([]);
   expect(links("Served at /index.html; GET /api/users.json; see /tmp/x.md:3.")).toEqual([
     "/tmp/x.md:3",
+  ]);
+  expect(links("已保存到 /tmp/report.md。然后打开 /Users/me/app.ts:42，再刷新")).toEqual([
+    "/tmp/report.md",
+    "/Users/me/app.ts:42",
   ]);
   expect(
     links(

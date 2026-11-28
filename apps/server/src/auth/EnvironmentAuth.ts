@@ -85,6 +85,7 @@ export interface IssuedBearerSession {
 
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
 const MCP_CLIENT_SUBJECT = "mcp-client";
+const LOCAL_MCP_CLIENT_SUBJECT = "local-mcp-client";
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 // A peer link's session moves back out to its full lifetime when a call finds it this far
 // short, so a used link never expires and a busy one writes at most once per step.
@@ -644,6 +645,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly otherSessionRevocationCount: Effect.Effect<number>;
     readonly issueMcpClientSession: (input: {
       readonly label: string;
+      readonly localCli?: boolean;
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
       readonly client: AuthClientMetadata;
@@ -714,8 +716,14 @@ function toBootstrapExchangeError(
   });
 }
 
+export const isLocalMcpClientSession = (session: { readonly subject: string }) =>
+  session.subject === LOCAL_MCP_CLIENT_SUBJECT;
+
+const isMcpClientSession = (session: { readonly subject: string }) =>
+  session.subject === MCP_CLIENT_SUBJECT || isLocalMcpClientSession(session);
+
 const rejectMcpClientAudience = <S extends { readonly subject: string }>(session: S) =>
-  session.subject === MCP_CLIENT_SUBJECT
+  isMcpClientSession(session)
     ? Effect.fail(
         new ServerAuthInvalidCredentialError({
           diagnostic: "MCP client sessions are only accepted by the MCP endpoint.",
@@ -1472,11 +1480,13 @@ export const make = Effect.gen(function* () {
   const listClientSessions: EnvironmentAuth["Service"]["listClientSessions"] = (currentSessionId) =>
     listSessions().pipe(
       Effect.map((clientSessions) =>
-        clientSessions.map((clientSession): AuthClientSession => ({
-          ...clientSession,
-          ...authScopeResponse(clientSession.scopes),
-          current: clientSession.sessionId === currentSessionId,
-        })),
+        clientSessions
+          .filter((clientSession) => !isLocalMcpClientSession(clientSession))
+          .map((clientSession): AuthClientSession => ({
+            ...clientSession,
+            ...authScopeResponse(clientSession.scopes),
+            current: clientSession.sessionId === currentSessionId,
+          })),
       ),
       Effect.withSpan("EnvironmentAuth.listClientSessions"),
     );
@@ -1659,7 +1669,7 @@ export const make = Effect.gen(function* () {
       mapSessionVerificationErrors,
       Effect.flatMap(
         Effect.fnUntraced(function* (session) {
-          if (session.subject !== MCP_CLIENT_SUBJECT || session.method !== "bearer-access-token") {
+          if (!isMcpClientSession(session) || session.method !== "bearer-access-token") {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: "Only MCP client sessions are accepted here.",
             });
@@ -1693,7 +1703,7 @@ export const make = Effect.gen(function* () {
     );
     if (
       Option.isNone(session) ||
-      session.value.subject !== MCP_CLIENT_SUBJECT ||
+      !isMcpClientSession(session.value) ||
       session.value.method !== "bearer-access-token"
     ) {
       return false;
@@ -1704,7 +1714,7 @@ export const make = Effect.gen(function* () {
   const issueMcpClientSession: EnvironmentAuth["Service"]["issueMcpClientSession"] = (input) => {
     const issue = sessions
       .issue({
-        subject: MCP_CLIENT_SUBJECT,
+        subject: input.localCli ? LOCAL_MCP_CLIENT_SUBJECT : MCP_CLIENT_SUBJECT,
         method: "bearer-access-token",
         scopes: mcpClientScopes(input.access),
         ttl: MCP_CLIENT_SESSION_TTL,

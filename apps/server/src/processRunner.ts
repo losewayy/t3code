@@ -21,6 +21,8 @@ export interface ProcessRunInput {
   readonly args: ReadonlyArray<string>;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
+  /** Executes this text through the supplied Windows shell executable. */
+  readonly windowsShellText?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly stdin?: string | undefined;
@@ -274,11 +276,16 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
   const extendEnv = input.env !== undefined;
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.command,
-    input.args,
-    input.env === undefined ? {} : { env: input.env, extendEnv },
-  );
+  // Node passes Windows shell text verbatim after cmd.exe /d /s /c. Normal argv
+  // escaping would add backslashes to quotes that cmd.exe interprets as literal.
+  const spawnCommand =
+    input.windowsShellText === undefined
+      ? yield* resolveSpawnCommand(
+          input.command,
+          input.args,
+          input.env === undefined ? {} : { env: input.env, extendEnv },
+        )
+      : { command: input.windowsShellText, args: [], shell: input.command };
 
   const toSpawnError = (cause: unknown) =>
     new ProcessSpawnError({
@@ -286,9 +293,9 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       argumentCount: input.args.length,
       cwd: input.cwd,
       spawnCwd: input.spawnCwd,
-      resolvedCommand: spawnCommand.command,
+      resolvedCommand: input.windowsShellText === undefined ? spawnCommand.command : input.command,
       resolvedArgumentCount: spawnCommand.args.length,
-      shell: spawnCommand.shell,
+      shell: Boolean(spawnCommand.shell),
       cause,
     });
 

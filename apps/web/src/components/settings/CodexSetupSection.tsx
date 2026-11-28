@@ -648,7 +648,9 @@ function ManagedCodexSetup({
                 ? gt("Using your installed Codex · v{version}.", {
                     version: installation.installedVersion,
                   })
-                : gt("Managed by T3 Code · v{version}.", { version: installation.installedVersion })
+                : gt("Managed by T3 Code · v{version}.", {
+                    version: installation.installedVersion,
+                  })
               : installation?.source === "local"
                 ? gt("Using your installed Codex.")
                 : gt("Managed by T3 Code.")

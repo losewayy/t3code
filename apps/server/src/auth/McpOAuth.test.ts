@@ -439,6 +439,42 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
   ),
 );
 
+it.live("keeps local CLI credentials out of the access list while preserving OAuth sessions", () =>
+  withRoutes((_handler, auth) =>
+    Effect.gen(function* () {
+      const owner = yield* auth.issueSession({ label: "desktop" });
+      const local = yield* auth.issueMcpClientSession({
+        label: "local stdio mcp",
+        localCli: true,
+        access: "full-access",
+        peerLink: false,
+        client: { deviceType: "bot" },
+      });
+      const oauth = yield* auth.issueMcpClientSession({
+        label: "local stdio mcp",
+        access: "read-only",
+        peerLink: false,
+        client: { deviceType: "bot" },
+      });
+      const bearer = (token: string) =>
+        HttpServerRequest.fromWeb(at("/mcp", { headers: { authorization: `Bearer ${token}` } }));
+
+      expect((yield* auth.listClientSessions(owner.sessionId)).map((row) => row.sessionId)).toEqual(
+        expect.arrayContaining([owner.sessionId, oauth.sessionId]),
+      );
+      expect(
+        (yield* auth.listClientSessions(owner.sessionId)).map((row) => row.sessionId),
+      ).not.toContain(local.sessionId);
+      expect((yield* auth.authenticateMcpClient(bearer(local.token))).access).toBe("full-access");
+      yield* auth.authenticateHttpRequest(bearer(local.token)).pipe(Effect.flip);
+      expect((yield* auth.authenticateMcpClient(bearer(oauth.token))).access).toBe("read-only");
+      expect(yield* auth.revokeClientSession(owner.sessionId, oauth.sessionId)).toBe(true);
+      yield* auth.authenticateMcpClient(bearer(oauth.token)).pipe(Effect.flip);
+      expect((yield* auth.authenticateMcpClient(bearer(local.token))).access).toBe("full-access");
+    }),
+  ),
+);
+
 it.live("signs in a hosted agent with an https callback that asked for a client secret", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {

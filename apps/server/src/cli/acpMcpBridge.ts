@@ -1,7 +1,10 @@
 import * as Effect from "effect/Effect";
-import { Argument, Command } from "effect/cli";
+import * as Option from "effect/Option";
+import { Argument, Command, Flag } from "effect/cli";
 
-import { runAcpMcpCliFastPath } from "../mcp/AcpMcpStdioBridge.ts";
+import { runAcpMcpCliFastPath, runLocalAcpMcpStdioBridge } from "../mcp/AcpMcpStdioBridge.ts";
+import { baseDirFlag } from "./config.ts";
+import { reportThreadErrors, withLocalMcpBridge } from "./thread.ts";
 
 /** The credential stays in the environment, never on the command line. */
 export const acpMcpBridgeCommand = Command.make("acp-mcp-bridge").pipe(
@@ -18,5 +21,32 @@ export const acpMcpCallCommand = Command.make("acp-mcp-call", {
   Command.unlisted,
   Command.withHandler(({ tool, argumentsJson }) =>
     Effect.promise(() => runAcpMcpCliFastPath("acp-mcp-call", [tool, argumentsJson])),
+  ),
+);
+
+/** Bridge local stdio MCP clients (such as external IDEs) to the running local server. */
+export const mcpStdioCommand = Command.make("mcp-stdio", {
+  baseDir: baseDirFlag,
+  label: Flag.String("label").pipe(
+    Flag.withDescription("Optional label recorded for the local MCP client session."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription("Bridge local stdio MCP traffic to the running T3 Code server."),
+  Command.unlisted,
+  Command.withHandler(({ baseDir, label }) =>
+    reportThreadErrors(
+      withLocalMcpBridge(
+        {
+          baseDir,
+          json: true,
+          clientLabel: Option.getOrElse(label, () => "local stdio mcp"),
+        },
+        (resolveConnection) =>
+          runLocalAcpMcpStdioBridge({
+            resolveConnection,
+          }),
+      ),
+    ),
   ),
 );

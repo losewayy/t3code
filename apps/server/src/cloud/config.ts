@@ -1,7 +1,4 @@
-import {
-  RelayManagedEndpointOrigin,
-  RelayManagedEndpointRuntimeConfig,
-} from "@t3tools/contracts/relay";
+import { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,25 +16,8 @@ export const PUBLISH_AGENT_ACTIVITY_SECRET = "cloud-publish-agent-activity";
 export const HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET = "cloud-hold-webhooks-while-offline";
 export const CLOUD_LINK_REVOKED = "cloud-link-revoked";
 
-export const encodeEndpointRuntimeConfigJson = Schema.encodeEffect(
-  Schema.fromJsonString(RelayManagedEndpointRuntimeConfig),
-);
-
 export const decodeRuntimeConfig = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayManagedEndpointRuntimeConfig),
-);
-
-export const ManagedEndpointConfirmedOrigin = Schema.Struct({
-  config: RelayManagedEndpointRuntimeConfig,
-  origin: RelayManagedEndpointOrigin,
-});
-
-export const encodeConfirmedOriginJson = Schema.encodeEffect(
-  Schema.fromJsonString(ManagedEndpointConfirmedOrigin),
-);
-
-export const decodeConfirmedOrigin = Schema.decodeUnknownOption(
-  Schema.fromJsonString(ManagedEndpointConfirmedOrigin),
 );
 
 export function isAgentActivityPublishingEnabledValue(value: string | null): boolean {

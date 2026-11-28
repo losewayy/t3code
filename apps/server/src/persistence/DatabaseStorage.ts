@@ -160,6 +160,9 @@ const make = Effect.gen(function* () {
       Effect.logWarning("Orchestration history compaction failed", { cause }),
     ),
   );
+
+  // Deleted threads and projects are purged by StorageCleanup after its ref/worktree sweep,
+  // never here: that sweep needs the tombstones this purge removes.
   const lastCompactedAt = yield* fs.readFileString(compactedAtPath).pipe(
     Effect.map(Number),
     Effect.orElseSucceed(() => Number.NaN),

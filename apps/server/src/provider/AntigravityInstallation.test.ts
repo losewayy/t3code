@@ -441,6 +441,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         archive: Buffer.from("recovery runtime"),
         platform: "win32",
         manifest,
+        updateChecksEnabled: Effect.succeed(true),
       });
       yield* recovery.installation.checkForUpdate;
       expect(yield* recovery.installation.state).toMatchObject({

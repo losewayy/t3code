@@ -1,35 +1,13 @@
-import {
-  nodeProcessRuntimeAttributes,
-  processServiceInstanceId,
-} from "@t3tools/shared/observability";
+import { nodeProcessRuntimeAttributes } from "@t3tools/shared/observability";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
-import * as ServerConfig from "../config.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { resolveRelayClientTracingConfig } from "./publicConfig.ts";
+// Relay spans would leave the machine for T3 Connect, so this build never
+// exports them. A `null` config makes the shared layer install no exporter.
 
-const relayClientTracingConfig = resolveRelayClientTracingConfig();
-
-/** Relay traces leave the machine for T3 Connect, so a policy with `telemetry: false` stops them. */
 export const relayLayer = (
   resource: Omit<RelayTracing.RelayClientTracingResource, "serviceInstanceId">,
-  tracingConfig = relayClientTracingConfig,
-) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const policy = yield* ManagedPolicy.ManagedPolicy;
-      return RelayTracing.layer(
-        ManagedPolicy.deniedBy(policy, "telemetry") === undefined ? tracingConfig : null,
-        {
-          ...resource,
-          serviceInstanceId: processServiceInstanceId(config.otelEnvironment.resourceAttributes),
-        },
-      );
-    }),
-  );
+  _tracingConfig: RelayTracing.RelayClientTracingConfig | null = null,
+) => RelayTracing.layer(null, { ...resource, serviceInstanceId: "local" });
 
 export const layerHeadlessRelayClient = relayLayer({
   serviceName: "t3code-server",
