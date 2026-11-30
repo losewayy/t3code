@@ -29,8 +29,27 @@ export const EMPTY_PI_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabil
   optionDescriptors: [],
 });
 
-/** Selecting Standard sends no `service_tier`, leaving the endpoint's default. */
 export const PI_STANDARD_SERVICE_TIER = "default";
+
+// The built-in Pi catalog omits tiers. These models advertise priority in the Codex catalog.
+export const PI_CODEX_FAST = {
+  provider: "openai-codex",
+  api: "openai-codex-responses",
+  baseUrls: ["https://chatgpt.com/backend-api", "https://chatgpt.com/backend-api/"],
+  modelIds: [
+    "gpt-5.6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-6-astra",
+    "gpt-6-luna",
+    "gpt-6-sol",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+  ],
+  tier: { id: "priority", name: "Fast" },
+} as const;
 
 export function piModelCapabilities(
   model: unknown,
@@ -64,11 +83,22 @@ function thinkingDescriptor(
   };
 }
 
-// Pi has no service tier concept; provider extensions advertise `serviceTiers` on a model,
-// and T3's injected extension sends the chosen id as the request's `service_tier`.
 function serviceTierDescriptor(model: unknown): ProviderOptionDescriptor | undefined {
-  const tiers = recordField(model, "serviceTiers");
-  if (!Array.isArray(tiers)) return undefined;
+  const advertised = recordField(model, "serviceTiers");
+  let tiers: ReadonlyArray<unknown>;
+  if (Array.isArray(advertised)) {
+    tiers = advertised;
+  } else {
+    if (
+      recordField(model, "provider") !== PI_CODEX_FAST.provider ||
+      recordField(model, "api") !== PI_CODEX_FAST.api ||
+      !PI_CODEX_FAST.baseUrls.some((url) => url === recordField(model, "baseUrl")) ||
+      !PI_CODEX_FAST.modelIds.some((id) => id === recordField(model, "id"))
+    ) {
+      return undefined;
+    }
+    tiers = [PI_CODEX_FAST.tier];
+  }
   const seen = new Set<string>([PI_STANDARD_SERVICE_TIER]);
   const options: Array<ProviderOptionChoice> = [];
   for (const tier of tiers) {

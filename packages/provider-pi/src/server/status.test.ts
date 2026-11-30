@@ -454,6 +454,40 @@ describe("PiProvider", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("advertises Fast for supported models on the built-in Codex endpoint", () =>
+    Effect.gen(function* () {
+      const codex = {
+        provider: "openai-codex",
+        api: "openai-codex-responses",
+        baseUrl: "https://chatgpt.com/backend-api",
+      };
+      const spawner = yield* piDiscoverySpawner({
+        models: [
+          { ...codex, id: "gpt-6.2-sol" },
+          { ...codex, id: "gpt-5.6-luna" },
+          { ...codex, id: "gpt-6-cyber" },
+          { ...codex, id: "gpt-6.2-astra", baseUrl: "https://example.com/backend-api" },
+          { ...codex, id: "gpt-6.2-sol", provider: "proxy" },
+        ],
+      });
+      const snapshot = yield* checkPiProviderStatus({
+        ...settings,
+        binaryPath: "pi-fixture.exe",
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const withSpeed = snapshot.models.flatMap((model) =>
+        (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
+          descriptor.id === "serviceTier" && descriptor.type === "select"
+            ? [[model.slug, descriptor.options.map((option) => option.id)]]
+            : [],
+        ),
+      );
+      assert.sameDeepMembers(withSpeed, [
+        ["openai-codex/gpt-6.2-sol", ["default", "priority"]],
+        ["openai-codex/gpt-5.6-luna", ["default", "priority"]],
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each([
     { launchArgs: "", startupDialog: true, models: ["default", "anthropic/claude-opus"] },
     { launchArgs: "--approve", startupDialog: true, models: ["default"] },

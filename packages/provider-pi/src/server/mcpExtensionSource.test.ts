@@ -12,7 +12,15 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
   event: { payload: unknown },
-  ctx: { model: { provider: string; serviceTiers?: ReadonlyArray<{ id: string }> } },
+  ctx: {
+    model: {
+      provider: string;
+      id?: string;
+      api?: string;
+      baseUrl?: string;
+      serviceTiers?: ReadonlyArray<{ id: string }>;
+    };
+  },
 ) => Record<string, unknown> | undefined;
 
 type CommandHandler = (args: string) => Promise<void>;
@@ -614,6 +622,38 @@ describe("Pi service tier", () => {
 
     await hook.setServiceTier("");
     assert.isUndefined(hook({ payload }, { model: sol }));
+  });
+
+  it("sends Fast and explicit Standard on the built-in Codex endpoint only", async () => {
+    const hook = await loadRequestHook();
+    const model = {
+      provider: "openai-codex",
+      id: "gpt-6-luna",
+      api: "openai-codex-responses",
+      baseUrl: "https://chatgpt.com/backend-api/",
+    };
+    const payload = { model: model.id, input: [] };
+    assert.isUndefined(hook({ payload }, { model }));
+
+    await hook.setServiceTier("priority");
+    assert.deepEqual(hook({ payload }, { model }), { ...payload, service_tier: "priority" });
+    assert.isUndefined(hook({ payload: { ...payload, model: "gpt-6.2-sol" } }, { model }));
+    const unsupported = { ...model, id: "gpt-6-cyber" };
+    assert.isUndefined(
+      hook({ payload: { ...payload, model: unsupported.id } }, { model: unsupported }),
+    );
+    const proxy = { ...model, baseUrl: "https://example.com/backend-api" };
+    assert.isUndefined(hook({ payload }, { model: proxy }));
+    assert.isUndefined(hook({ payload }, { model: { ...model, provider: "openai" } }));
+
+    await hook.setServiceTier("default");
+    assert.deepEqual(hook({ payload: { ...payload, service_tier: "priority" } }, { model }), {
+      ...payload,
+      service_tier: "default",
+    });
+    assert.isUndefined(hook({ payload }, { model: proxy }));
+    await hook.setServiceTier("");
+    assert.isUndefined(hook({ payload }, { model }));
   });
 });
 

@@ -2865,7 +2865,13 @@ describe("PiAdapterV2", () => {
       yield* turn("Standard", "default", 4);
       yield* turn("Unset", undefined, 5);
 
-      assert.deepEqual(fake.promptServiceTiers, ["priority", "priority", "ultrafast", null, null]);
+      assert.deepEqual(fake.promptServiceTiers, [
+        "priority",
+        "priority",
+        "ultrafast",
+        "default",
+        null,
+      ]);
       assert.deepEqual(fake.promptThinkingLevels, ["high", "high", "high", "high", "high"]);
       assert.deepEqual(
         fake
@@ -2879,6 +2885,7 @@ describe("PiAdapterV2", () => {
           `/${PI_T3_SERVICE_TIER_COMMAND} priority`,
           `/${PI_T3_SERVICE_TIER_COMMAND} priority`,
           `/${PI_T3_SERVICE_TIER_COMMAND} ultrafast`,
+          `/${PI_T3_SERVICE_TIER_COMMAND} default`,
           `/${PI_T3_SERVICE_TIER_COMMAND}`,
         ],
       );

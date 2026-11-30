@@ -2,6 +2,8 @@
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
+import { PI_CODEX_FAST, PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
@@ -27,6 +29,8 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const STANDARD_SERVICE_TIER = ${JSON.stringify(PI_STANDARD_SERVICE_TIER)};
+const CODEX_FAST = ${JSON.stringify(PI_CODEX_FAST)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -300,7 +304,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Pi has no service tier setting, so T3 sets one through this command before each turn.
-  // Only a tier the active model advertises is sent; Standard sends none.
+  // Only a tier supported by the active model is sent.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier T3 Code sends with provider requests",
@@ -328,11 +332,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         }
       }
     }
-    const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
+    const model = ctx.model as (NonNullable<typeof ctx.model> & { serviceTiers?: unknown }) | undefined;
+    const tiers = model?.serviceTiers;
+    const codexFast = model?.provider === CODEX_FAST.provider &&
+      model.api === CODEX_FAST.api && CODEX_FAST.baseUrls.includes(model.baseUrl) &&
+      CODEX_FAST.modelIds.includes(model.id) && replacement.model === model.id;
     if (
       serviceTier !== undefined &&
-      Array.isArray(tiers) &&
-      tiers.some((tier) => tier?.id === serviceTier)
+      (serviceTier === STANDARD_SERVICE_TIER
+        ? codexFast
+        : Array.isArray(tiers)
+          ? tiers.some((tier) => tier?.id === serviceTier)
+          : codexFast && serviceTier === CODEX_FAST.tier.id)
     ) {
       replacement.service_tier = serviceTier;
       changed = true;

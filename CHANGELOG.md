@@ -5,8 +5,9 @@ All notable changes in this unofficial fork are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.12] - 2026-11-30
 
+- Added Standard and Fast choices in Pi for supported models on the official Codex endpoint.
 - Selectively imported upstream fixes for session recovery, Codex and ACP providers, content search, Git worktrees, local MCP, desktop connections, and the web UI.
 - Reviewed upstream through `46f558a4` (after `b651c65a`). This is a review watermark, not a merge base. See the cherry-pick trailers for imported commits. Keep telemetry, cloud relay, Clerk, mobile and marketing targets, and automatic updates excluded in future syncs.
 
