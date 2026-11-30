@@ -4,6 +4,7 @@ import {
   serializeCodeBlockToMarkdown,
   serializeRenderedMarkdownFragment,
   serializeTableElementForChat,
+  serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
