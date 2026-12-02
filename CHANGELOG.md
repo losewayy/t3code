@@ -5,6 +5,12 @@ All notable changes in this unofficial fork are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.13] - 2026-12-02
+
+- Synced upstream changes through `fcfe62c9` (from review watermark `46f558a4`) across server, web, desktop, providers, client-runtime, shared packages, and docs.
+- Preserved all local fork customizations: `t3 mcp-stdio` bridge recovery, physical SQLite purge, Windows two-stage resource monitor, `zh` locale defaults, and Pi Standard/Fast choices for official Codex models.
+- Preserved all fork exclusions: telemetry/analytics exports, OTLP export, Clerk auth, T3 Connect/cloud relay, mobile/marketing targets, and automatic updates.
+
 ## [0.1.12] - 2026-11-30
 
 - Added Standard and Fast choices in Pi for supported models on the official Codex endpoint.

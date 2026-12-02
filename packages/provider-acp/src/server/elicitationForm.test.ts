@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+import * as AcpSchema from "effect-acp/schema";
 
 import { parseElicitationForm, withOptionalChoices } from "./elicitationForm.ts";
+
+const decodeElicitationSchema = Schema.decodeUnknownSync(AcpSchema.ElicitationSchema);
 
 describe("parseElicitationForm", () => {
   for (const type of ["string", "array"] as const) {
@@ -45,6 +49,37 @@ describe("parseElicitationForm", () => {
     );
   }
 
+  it("keeps a titled choice whose value and title are both empty", () => {
+    const choices = [
+      { const: "", title: "" },
+      { const: "fast", title: "Fast" },
+    ];
+    const requestedSchema = decodeElicitationSchema({
+      type: "object",
+      required: ["mode", "tags"],
+      properties: {
+        mode: { type: "string", oneOf: choices },
+        tags: { type: "array", items: { anyOf: choices } },
+      },
+    });
+    const form = parseElicitationForm(requestedSchema, "Configure this run");
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => question.options.map(({ label, value }) => [label, value])),
+      [
+        [
+          ['""', ""],
+          ["Fast", "fast"],
+        ],
+        [
+          ['""', ""],
+          ["Fast", "fast"],
+        ],
+      ],
+    );
+    assert.deepStrictEqual(form.content({ mode: "", tags: [""] }), { mode: "", tags: [""] });
+  });
+
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
     const ask = (question: string, header: string) => ({
@@ -78,6 +113,26 @@ describe("parseElicitationForm", () => {
     assert.deepStrictEqual(form.content({ q0: "Yes", q1: "Only on Fridays" }), {
       q0: "Yes",
       q1__other: "Only on Fridays",
+    });
+
+    // A single-underscore `<id>_other` companion folds the same way.
+    const singleUnderscore = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          q0: ask("Use Postgres for the new service?", "Database"),
+          q0_other: { type: "string", title: "Other" },
+        },
+      },
+      "Answer 1 question",
+    );
+    assert(singleUnderscore !== undefined);
+    assert.deepStrictEqual(
+      singleUnderscore.questions.map((question) => question.id),
+      ["q0"],
+    );
+    assert.deepStrictEqual(singleUnderscore.content({ q0: "Only on Fridays" }), {
+      q0_other: "Only on Fridays",
     });
 
     // A multi-select answer can carry options and free text together, so both fields stay.
@@ -198,6 +253,38 @@ describe("parseElicitationForm", () => {
       { extras: false, mode: "", confirm: true, tier: "pro" },
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
+  });
+
+  it("omits a skipped optional text field that cannot be empty", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          nickname: { type: "string", minLength: 1, default: "guest" },
+          note: { type: "string" },
+        },
+      },
+      "Who are you?",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(form.content({ nickname: "", note: "" }), { note: "" });
+    assert.deepStrictEqual(form.content({ nickname: "sam", note: "" }), {
+      nickname: "sam",
+      note: "",
+    });
+
+    const withCompanion = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          q0: { type: "string", enum: ["Yes", "No"] },
+          q0__other: { type: "string", minLength: 1 },
+        },
+      },
+      "Proceed?",
+    );
+    assert(withCompanion !== undefined);
+    assert.deepStrictEqual(withCompanion.content({ q0: "" }), {});
   });
 });
 

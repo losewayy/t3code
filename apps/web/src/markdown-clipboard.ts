@@ -1,4 +1,5 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
+import { parseUrl } from "@t3tools/shared/url";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
@@ -74,6 +75,19 @@ export function serializeCodeBlockToMarkdown(source: string, language: string | 
 // Brackets copied code so tidyMarkdown leaves its whitespace alone. Code is
 // copied as shown, without fences; DOM text from rendered markdown carries no NUL.
 const CODE_BOUNDARY = "\u0000";
+// An empty code part before a marker the serializer writes keeps escapeBlockStarts off it.
+const BLOCK_GUARD = `${CODE_BOUNDARY}${CODE_BOUNDARY}`;
+// CommonMark/GFM block starts: headings, quotes, lists, rules, setext, fences, table delimiters.
+// Deeper indentation is indented code or a continuation line, where a backslash would show.
+const BLOCK_START =
+  /\u0000[\s\S]*?\u0000|^( {0,3})(?![ \t])(?:((?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$|~{3,})|\d{1,9}(?=[.)](?:[ \t]|$))|(?=#{1,6}(?:[ \t]|$)|>|[-+*](?:[ \t]|$)|=+[ \t]*$|(?:-[ \t]*){2,}$|(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$))/gm;
+const escapeBlockStart = (match: string, indent?: string, rule?: string) => {
+  if (indent === undefined) return match;
+  return rule ? `${indent}${rule.replace(/[*_~]/g, "\\$&")}` : `${match}\\`;
+};
+const escapeBlockStarts = (text: string) => text.replace(BLOCK_START, escapeBlockStart);
+const protectVerbatim = (text: string) =>
+  text ? CODE_BOUNDARY + text.replace(/(?<!\n)\n*$/, `${CODE_BOUNDARY}$&`) : "";
 
 function verbatimBlock(code: string): string {
   return `${CODE_BOUNDARY}${code}${CODE_BOUNDARY}\n\n`;
@@ -131,7 +145,7 @@ function serializeTable(table: Element): string {
       emittedSeparator = true;
     }
   }
-  return `${lines.join("\n")}\n\n`;
+  return `${BLOCK_GUARD}${lines.join(`\n${BLOCK_GUARD}`)}\n\n`;
 }
 
 function serializeListItem(
@@ -147,6 +161,7 @@ function serializeListItem(
   let content = outsideCode(serializeChildren(item, inTableCell), (prose) =>
     prose.replace(/\n{3,}/g, "\n\n"),
   ).trim();
+  if (!inTableCell) content = escapeBlockStarts(content);
   if (!item.querySelector(":scope > p")) {
     content = outsideCode(content, (prose) => prose.replace(/\n{2,}/g, "\n"));
   }
@@ -154,7 +169,7 @@ function serializeListItem(
   const continuationIndent = " ".repeat(bullet.length);
   const [first = "", ...rest] = content.split("\n");
   return [
-    `${marker}${first}`,
+    `${BLOCK_GUARD}${marker}${first}`,
     ...rest.map((line) => (line.length > 0 ? `${continuationIndent}${line}` : line)),
   ].join("\n");
 }
@@ -175,8 +190,17 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
+  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
+  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
+  let cap = Infinity;
   return `${items
-    .map(({ item, number }) => serializeListItem(item, ordered, number, inTableCell))
+    .map(({ item, number }, index) => {
+      if (index === 0 || item.hasAttribute("value")) {
+        cap = number <= 999_999_999 ? 999_999_999 : Infinity;
+        return serializeListItem(item, ordered, number, inTableCell);
+      }
+      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+    })
     .join("\n")}\n\n`;
 }
 
@@ -189,6 +213,7 @@ function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
     }
     content += serializeNode(child, inTableCell);
   }
+  if (!inTableCell) content = escapeBlockStarts(content);
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
 }
 
@@ -198,7 +223,7 @@ function serializeBlockquote(quote: Element, inTableCell: boolean, marker = ""):
   if (!content) return "";
   const quoted = content
     .split("\n")
-    .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+    .map((line) => (line.length > 0 ? `${BLOCK_GUARD}> ${line}` : `${BLOCK_GUARD}>`))
     .join("\n");
   return `${quoted}\n\n`;
 }
@@ -216,20 +241,28 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, brackets, and emphasis or strikethrough runs (user remark-gfm sets singleTilde: false).
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|\*+|_+|~{2,}/g;
+// backticks, opening brackets, tag or autolink starts, character references, and emphasis or
+// strikethrough runs (user remark-gfm sets singleTilde: false). A closing bracket stays bare:
+// `\[…\]` would read as display math.
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
+
+/** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
+function driveStartOf(word: string): number {
+  // Check each word once; testing every escape's growing prefix would be quadratic.
+  const drive = UNFINISHED_DRIVE_PATH.exec(word);
+  return drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : Infinity;
+}
 
 /** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
 function escapeProse(text: string): string {
   return text.replace(/\S+/g, (word, wordOffset: number) => {
-    // Check each word once; testing every escape's growing prefix would be quadratic.
-    const drive = UNFINISHED_DRIVE_PATH.exec(word);
-    const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : Infinity;
+    const driveStart = driveStartOf(word);
     return word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
       if (offset >= driveStart) return match;
       const before = text[wordOffset + offset - 1];
@@ -245,6 +278,109 @@ function escapeProse(text: string): string {
   });
 }
 
+const sameWebUrl = (label: string, href: string) =>
+  /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
+  parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
+const autolinksBare = (label: string, href: string) =>
+  /^https?:/i.test(href) ? sameWebUrl(label, href) : label === href;
+
+/** Restores link destinations only when the HTML and plain clipboard describe the same text. */
+export function restorePastedMarkdownLinks(plain: string, html: string): string {
+  if (!plain || !/<a[\s>]/i.test(html)) return plain;
+  // Template contents stay inert, including resources and custom elements.
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const fragment = template.content;
+  const destinations = new Map<Node, string>();
+  for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+  for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
+    if (element.style.display === "none") element.remove();
+  }
+  // Visibility inherits, but a visible descendant can override a hidden ancestor.
+  const invisible = new WeakSet<Element>();
+  const nodes = document.createNodeIterator(
+    fragment,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+  );
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    const inheritsHidden = node.parentElement !== null && invisible.has(node.parentElement);
+    if (node instanceof Text) {
+      if (inheritsHidden) node.remove();
+    } else if (node instanceof Element) {
+      const visibility =
+        node instanceof HTMLElement || node instanceof SVGElement ? node.style.visibility : "";
+      if (
+        visibility === "hidden" ||
+        visibility === "collapse" ||
+        (inheritsHidden && visibility !== "visible" && visibility !== "initial")
+      ) {
+        invisible.add(node);
+      }
+    }
+  }
+  for (const anchor of fragment.querySelectorAll("a[href]")) {
+    // Linked identifiers in API docs code samples must stay literal code.
+    if (anchor.closest("pre, code")) continue;
+    const href = anchor.getAttribute("href")?.trim() ?? "";
+    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) continue;
+    let url: URL;
+    try {
+      url = new URL(href);
+    } catch {
+      continue;
+    }
+    const label = document.createTextNode(anchor.textContent ?? "");
+    anchor.replaceWith(label);
+    destinations.set(label, url.href);
+  }
+  if (destinations.size === 0) return plain;
+
+  // Match visible characters in order. The plain rendition owns line breaks and spacing.
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const characters = plain.matchAll(/\S/g);
+  const parts: string[] = [];
+  let resultEnd = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let start: number | undefined;
+    let end = 0;
+    for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
+      const match = characters.next().value;
+      if (match?.[0] !== character[0]) return plain;
+      start ??= match.index;
+      end = match.index + 1;
+    }
+    const href = destinations.get(node);
+    if (href === undefined || start === undefined) continue;
+    const label = plain.slice(start, end);
+    if (autolinksBare(label, href)) continue;
+    const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
+    parts.push(
+      prefix,
+      label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
+    );
+    resultEnd = end;
+  }
+  if (!characters.next().done || parts.length === 0) return plain;
+  return parts.join("") + plain.slice(resultEnd);
+}
+
+function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
+  const destination = escapeTablePipes(
+    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    inTableCell,
+  );
+  // Prose leaves `]` bare, but inside a label it would end the label. Drive paths stay literal.
+  const text = outsideCode(label, (prose) =>
+    prose.replace(/\S+/g, (word) => {
+      const driveStart = driveStartOf(word);
+      return word.replace(/(?<!\\)(?:\\\\)*\]/g, (match: string, offset: number) =>
+        offset + match.length > driveStart ? match : `${match.slice(0, -1)}\\]`,
+      );
+    }),
+  );
+  return `[${text}](${destination})`;
+}
+
 function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
@@ -255,12 +391,12 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (!label) return "";
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  if (shown === href) return escapeTablePipes(href, inTableCell);
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
+  if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
     return shown;
-  const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
-  return `[${label}](${destination})`;
+  return markdownAnchor(label, href, inTableCell);
 }
 
 /**
@@ -281,7 +417,9 @@ function serializeChildren(node: Node, inTableCell = false): string {
 
 function serializeNode(node: Node, inTableCell = false): string {
   if (node.nodeType === Node.TEXT_NODE) {
-    const text = node.textContent ?? "";
+    let text = node.textContent ?? "";
+    // A <br> already wrote the line ending that follows it.
+    if (node.previousSibling?.nodeName === "BR") text = text.replace(/^\n/, "");
     if (text.includes("\n") && text.trim().length === 0) return "\n";
     return escapeTablePipes(escapeProse(text), inTableCell);
   }
@@ -296,9 +434,10 @@ function serializeNode(node: Node, inTableCell = false): string {
     if (element.hasAttribute("data-markdown-mermaid")) {
       return verbatimBlock(escapeTablePipes(markdownCopy.trimEnd(), inTableCell));
     }
-    return element.hasAttribute("data-markdown-math")
+    const copy = element.hasAttribute("data-markdown-math")
       ? markdownCopy
       : escapeTablePipes(markdownCopy, inTableCell);
+    return protectVerbatim(copy);
   }
   if (isSkippedElement(element)) return "";
   const alert = element.getAttribute(ALERT_ATTRIBUTE);
@@ -307,21 +446,22 @@ function serializeNode(node: Node, inTableCell = false): string {
 
   const headingLevel = /^H([1-6])$/.exec(element.tagName)?.[1];
   if (headingLevel) {
-    return `${"#".repeat(Number(headingLevel))} ${serializeChildren(element, inTableCell).trim()}\n\n`;
+    return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${serializeChildren(element, inTableCell).trim()}\n\n`;
   }
 
   switch (element.tagName) {
     case "BR":
       return "\n";
     case "HR":
-      return "---\n\n";
+      return `${BLOCK_GUARD}---\n\n`;
     case "P":
       return `${serializeChildren(element, inTableCell).trim()}\n\n`;
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = escapeTablePipes(element.textContent ?? "", inTableCell);
-      return isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
+      const code = isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
+      return protectVerbatim(code);
     }
     case "STRONG":
     case "B":
@@ -412,7 +552,7 @@ function soleCodeBlock(container: Node): Element | null {
 function tidyMarkdown(markdown: string): string {
   // Odd parts are code, kept verbatim, so a selection that starts or ends inside
   // code keeps that code's leading and trailing whitespace.
-  const parts = markdown.split(CODE_BOUNDARY);
+  const parts = escapeBlockStarts(markdown).split(CODE_BOUNDARY);
   const last = parts.length - 1;
   return parts
     .map((part, index) => {
@@ -444,14 +584,11 @@ export function mathWrapperOf(element: Element | null): Element | null {
   return element?.closest(MATH_SELECTOR) ?? null;
 }
 
-/** A cell's text, with each formula as its TeX. */
+/** A cell's text on one line, with each formula as its TeX. */
 function csvCellText(cell: Element): string {
-  if (!cell.querySelector(MATH_SELECTOR)) return cell.textContent ?? "";
-  const copy = cell.cloneNode(true) as Element;
-  for (const wrapper of copy.querySelectorAll(MATH_SELECTOR)) {
-    wrapper.replaceWith(wrapper.getAttribute("data-markdown-copy")?.trim() ?? "");
-  }
-  return copy.textContent ?? "";
+  const parts: string[] = [];
+  collectHtmlCellText(cell, parts, false);
+  return parts.join("").replace(/[\u0001\u0002]+/g, " ");
 }
 
 function csvCell(value: string): string {

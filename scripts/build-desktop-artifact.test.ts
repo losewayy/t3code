@@ -104,16 +104,18 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
     yield* fs.makeDirectory(path.dirname(memberPath), { recursive: true });
     yield* fs.writeFileString(memberPath, member);
   }
-  const archivePath = path.join(input.root, `${input.stem}.tar.gz`);
+  const archiveName = `${input.stem}.tar.gz`;
   const tar = yield* spawner.spawn(
-    ChildProcess.make("tar", ["-czf", archivePath, "-C", contentRoot, "."], {
+    // GNU tar reads a drive letter in an absolute archive path as a remote host.
+    ChildProcess.make("tar", ["-czf", archiveName, "-C", contentRoot, "."], {
+      cwd: input.root,
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",
     }),
   );
   assert.equal(Number(yield* tar.exitCode), 0);
-  return archivePath;
+  return path.join(input.root, archiveName);
 });
 
 function mockProcess(exitCode: number, stdout = "") {
@@ -548,6 +550,37 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("unpacks web fonts and device models for macOS differential updates", () =>
+    Effect.gen(function* () {
+      for (const [platform, target] of [
+        ["mac", "zip"],
+        ["linux", "AppImage"],
+        ["win", "nsis"],
+      ] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          target,
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const unpacked = (file: string) =>
+          (config.asarUnpack as string[]).some((glob) => NodePath.matchesGlob(file, glob));
+        for (const ext of ["otf", "ttf", "woff", "woff2", "glb"]) {
+          assert.equal(
+            unpacked(`apps/server/dist/client/assets/example.${ext}`),
+            platform === "mac",
+          );
+        }
+        assert.isFalse(unpacked("apps/server/dist/client/assets/parser.wasm"));
+        assert.isFalse(unpacked("apps/server/dist/client/assets/main.js"));
+        assert.isFalse(unpacked("node_modules/example/font.ttf"));
+      }
+    }),
   );
 
   it.effect("names the Electron window class in the Linux desktop entry", () =>

@@ -131,6 +131,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     skipReferenced: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
+    type: Schema.Literal("thread-content.purge"),
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread-title.generate"),
     kind: Schema.Union([
       Schema.Struct({ type: Schema.Literal("initial"), messageId: MessageId }),
@@ -153,6 +156,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "terminal.cleanup",
   "preview.cleanup",
   "attachment.cleanup",
+  "thread-content.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -381,6 +385,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 candidate.effect_type != 'thread-title.generate'
                 AND active.effect_type != 'thread-title.generate'
               )
+            )
+            -- A conversation-only rewind touches no files, and a capture that commits after it
+            -- finds its run rolled back and discards itself.
+            AND NOT (
+              candidate.effect_type = 'provider-thread.rollback'
+              AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
+              AND active.effect_type = 'checkpoint.capture'
             )
         )
         AND ${

@@ -7,7 +7,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { unknownRecord } from "./clientPolicy.ts";
 
 type Field =
-  | { readonly kind: "text" }
+  | { readonly kind: "text"; readonly allowsEmpty: boolean }
   | { readonly kind: "number"; readonly integer: boolean }
   | { readonly kind: "boolean" }
   | { readonly kind: "choice"; readonly values: ReadonlySet<string> }
@@ -80,10 +80,9 @@ function enumOptions(entries: unknown): Option[] | undefined {
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
 function titledOption(entry: unknown): Option | undefined {
   const option = unknownRecord(entry);
-  const label = text(option?.title) ?? text(option?.const);
-  return typeof option?.const === "string" && label !== undefined
-    ? { label, description: text(option.description) ?? label, value: option.const }
-    : undefined;
+  if (typeof option?.const !== "string") return undefined;
+  const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
+  return { label, description: text(option.description) ?? label, value: option.const };
 }
 
 function parseField(
@@ -93,7 +92,8 @@ function parseField(
     case "string": {
       // ACP treats a null `enum` or `oneOf` like an omitted one.
       if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
-        return { field: { kind: "text" }, options: [] };
+        const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
+        return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const options = Array.isArray(property.oneOf)
         ? choiceOptions(property.oneOf, titledOption)
@@ -149,7 +149,10 @@ function typedAnswer(
 ): EffectAcpSchema.ElicitationContentValue | undefined {
   switch (field.kind) {
     case "text":
-      return typeof answer === "string" ? answer : undefined;
+      // The client answers a skipped optional text question with "".
+      return typeof answer === "string" && (answer !== "" || field.allowsEmpty)
+        ? answer
+        : undefined;
     case "boolean":
       if (typeof answer === "boolean") return answer;
       return answer === "true" ? true : answer === "false" ? false : undefined;
@@ -245,18 +248,16 @@ export function parseElicitationForm(
     fields.set(id, parsed.field);
     parsedFields.push({ id, property, options: parsed.options });
   }
-  // An optional `<id>__other` text field (OMP's ask dialog) is the free-text answer to
-  // optional single choice `<id>`: ask them as one question and send custom text to the
-  // companion. Multi-select keeps both fields, since it can answer with options and text.
+  // An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
+  // single choice `<id>`: ask them as one question and send custom text to the companion.
+  // Multi-select keeps both fields, since it can answer with options and text.
   const companions = new Map<string, string>();
   for (const [id, field] of fields) {
-    const companionId = `${id}__other`;
-    if (
-      field.kind === "choice" &&
-      fields.get(companionId)?.kind === "text" &&
-      !required.has(id) &&
-      !required.has(companionId)
-    ) {
+    if (field.kind !== "choice" || required.has(id)) continue;
+    const companionId = [`${id}__other`, `${id}_other`].find(
+      (candidate) => fields.get(candidate)?.kind === "text" && !required.has(candidate),
+    );
+    if (companionId !== undefined) {
       companions.set(id, companionId);
     }
   }
@@ -294,6 +295,7 @@ export function parseElicitationForm(
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
         const typed = answer === undefined ? undefined : typedAnswer(field, answer);
         const companionId = companions.get(id);
+        const companion = companionId === undefined ? undefined : fields.get(companionId);
         if (typed !== undefined) entries.push([id, typed]);
         else if (
           allowOther &&
@@ -302,8 +304,9 @@ export function parseElicitationForm(
           answer.trim() !== ""
         ) {
           entries.push([id, answer]);
-        } else if (companionId !== undefined && typeof answer === "string") {
-          entries.push([companionId, answer]);
+        } else if (companionId !== undefined && companion !== undefined) {
+          const companionAnswer = typedAnswer(companion, answer);
+          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
         } else if (required.has(id)) return undefined;
       }
       // Own properties for every field, `__proto__` included; assigning to

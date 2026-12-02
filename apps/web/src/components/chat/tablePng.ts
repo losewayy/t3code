@@ -1,4 +1,5 @@
-import { type Canvas2D, createCanvas, encodeCanvas } from "~/lib/imageCompression";
+import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
+import { encodeCanvas } from "~/lib/imageCompression";
 
 /*
  * Paints a rendered table onto a canvas from the layout the browser has already computed: one
@@ -651,7 +652,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     paintOps(context, scale, contentOps, images);
 
     // A worker encode: Chromium runs main-thread encodes as idle tasks, ~1 s on a busy page.
-    const blob = await encodeCanvas(canvas, 1, "image/png");
+    const blob = await encodeCanvas(canvas, "srgb", 1, "image/png");
     if (!blob) throw new Error("The table image could not be encoded.");
     return blob;
   } finally {

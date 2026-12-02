@@ -4,18 +4,28 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuide,
 } from "@t3tools/contracts";
+import type { FileDiffMetadata } from "@pierre/diffs";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+const guideDiffFiles = vi.hoisted(() => new Map<string, FileDiffMetadata>());
 vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
 vi.mock(import("./guide/useGuideDiffFiles"), () => ({
-  useGuideDiffFiles: () => ({ files: new Map(), loading: false, error: null, retry: () => {} }),
+  useGuideDiffFiles: () => ({
+    files: guideDiffFiles,
+    loading: false,
+    error: null,
+    retry: () => {},
+  }),
 }));
 
+import { getRenderablePatch } from "~/lib/diffRendering";
 import { render } from "../../../test/render";
+import { RightPanelSheet } from "../RightPanelSheet";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import { GuideTour } from "./guide/GuideTour";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 
 const reference: PullRequestRef = {
@@ -219,4 +229,109 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
   await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
+});
+
+it("leaves J and K to floating layers, side chats, and IME while stepping inside a panel sheet", async () => {
+  await using _screen = await render(
+    <RightPanelSheet open animationDurationMs={0} onClose={() => {}}>
+      <GuideTour
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number: 2 }}
+        guide={threeStopGuide}
+        banner={null}
+        active
+        commenting={null}
+        onAsk={null}
+        onFinish={null}
+        onOpenFile={() => {}}
+      />
+      <div role="dialog">
+        <button>Dialog action</button>
+      </div>
+      <div role="menu">
+        <button role="menuitem">Menu action</button>
+      </div>
+      <div data-slot="select-popup">
+        <button>Popup action</button>
+      </div>
+      <div data-side-chat-pane>
+        <button>Side chat action</button>
+      </div>
+      <button>IME action</button>
+    </RightPanelSheet>,
+  );
+  await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
+  page.getByRole("button", { name: "Next stop" }).element().focus();
+  await userEvent.keyboard("j");
+  await expect.element(page.getByText("Prose for the second stop.")).toBeVisible();
+
+  for (const [name, role, keyCode] of [
+    ["Dialog action", "button", 0],
+    ["Menu action", "menuitem", 0],
+    ["Popup action", "button", 0],
+    ["Side chat action", "button", 0],
+    ["IME action", "button", 229],
+  ] as const) {
+    const target = page.getByRole(role, { name }).element();
+    target.focus();
+    for (const key of ["j", "k"]) {
+      const event = new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      expect(event.defaultPrevented, `${name}: ${key}`).toBe(false);
+    }
+  }
+  page.getByRole("button", { name: "Next stop" }).element().focus();
+  await userEvent.keyboard("j");
+  await expect.element(page.getByText("Prose for the third stop.")).toBeVisible();
+});
+
+it("counts a one-line excerpt as one diff line", async () => {
+  for (const [path, patch] of [
+    [
+      "hello.txt",
+      "diff --git a/hello.txt b/hello.txt\nnew file mode 100644\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n",
+    ],
+    [
+      "bye.txt",
+      "diff --git a/bye.txt b/bye.txt\ndeleted file mode 100644\n--- a/bye.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n",
+    ],
+  ] as const) {
+    const parsed = getRenderablePatch(patch, `guide-${path}`);
+    if (parsed?.kind !== "files") throw new Error("Expected a parsed patch.");
+    guideDiffFiles.set(path, parsed.files[0]!);
+  }
+  const stop = threeStopGuide.stops[0]!;
+  await using screen = await render(
+    <GuideTour
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 3 }}
+      guide={{
+        ...threeStopGuide,
+        stops: [
+          {
+            ...stop,
+            excerpts: [
+              { path: "hello.txt", side: "new", start: 1, end: 1, caption: "" },
+              { path: "bye.txt", side: "old", start: 1, end: 1, caption: "" },
+            ],
+          },
+        ],
+      }}
+      banner={null}
+      active
+      commenting={null}
+      onAsk={null}
+      onFinish={null}
+      onOpenFile={() => {}}
+    />,
+  );
+
+  for (const [prefix, expected] of [
+    [/^showing 1 of 1 diff/, "showing 1 of 1 diff line"],
+    [/^removed code, showing 1 of 1 diff/, "removed code, showing 1 of 1 diff line"],
+  ] as const) {
+    const header = screen.getByText(prefix);
+    await expect.element(header).toBeVisible();
+    expect(header.element().textContent).toBe(expected);
+  }
 });

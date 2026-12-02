@@ -52,9 +52,11 @@ const readableText = (row: string) =>
   `COALESCE(${row}.search_text, json_extract(${row}.payload_json, '$.text'))`;
 
 // A file mention stores `__init__.py` as `[\_\_init\_\_.py](...)`; the index
-// holds the label as it reads, so search can find the name as typed. Links are read as
-// ThreadSearch's MARKDOWN_LINK reads them: balanced brackets in a label, parentheses in an address.
-const LINK_LABEL = /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\))/g;
+// holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
+// may hold balanced brackets, an address balanced or escaped parentheses, or spaces inside <...>
+// (as file citations and image embeds write it), and either address may carry a "title".
+export const MARKDOWN_LINK =
+  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
@@ -63,9 +65,14 @@ const LINK_LABEL = /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:\\\S|[^()\s\\]|\(
  */
 export const readableSearchText = (text: string) => {
   const readable = assistantCitationsToPlainText(text).replace(
-    LINK_LABEL,
-    (_link, open: string, label: string, close: string) =>
-      open + label.replace(/\\([*_])/g, "$1") + close,
+    MARKDOWN_LINK,
+    (link, _open: string, label: string) => {
+      const decoded = label.replace(
+        /\\([\\*_~&])|&#9(1|3);/g,
+        (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+      );
+      return decoded === label ? link : decoded;
+    },
   );
   return readable === text ? null : readable;
 };

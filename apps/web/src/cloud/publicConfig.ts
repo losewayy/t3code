@@ -41,6 +41,8 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
   };
 }
 
+export function setServerRelayTelemetry(_allowed: boolean | null): void {}
+
 /** Relay spans are never exported from this local fork. */
 export function relayTelemetryEnabled(): boolean {
   return false;
