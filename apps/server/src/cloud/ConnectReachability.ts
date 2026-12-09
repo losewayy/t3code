@@ -177,12 +177,20 @@ export function formatReachabilityFailure(result: Unreachable): string {
   ].join("\n");
 }
 
+export interface CheckedTunnel {
+  readonly configured: boolean;
+  readonly connectorPid: number | null;
+}
+
 export class ConnectReachability extends Context.Service<
   ConnectReachability,
   {
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
-    readonly latest: Effect.Effect<Option.Option<EnvironmentConnectReachability>>;
+    /** The last result, if it was checked against the tunnel the caller sees running now. */
+    readonly latest: (
+      tunnel: CheckedTunnel,
+    ) => Effect.Effect<Option.Option<EnvironmentConnectReachability>>;
   }
 >()("t3/cloud/ConnectReachability") {}
 
@@ -198,7 +206,7 @@ const make = Effect.succeed(
       hint: null,
       fix: "Nothing to do: this build stays local.",
     })),
-    latest: Effect.succeedNone,
+    latest: Effect.fn("ConnectReachability.latest")(() => Effect.succeedNone),
   }),
 );
 

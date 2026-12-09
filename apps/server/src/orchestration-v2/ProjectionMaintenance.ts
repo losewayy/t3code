@@ -70,6 +70,9 @@ const REFERENCE_SCAN_WINDOW = 1000;
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
 const PURGE_BATCH_SIZE = 50;
+// Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
+// holds the newest legacy thread receipt a pass left, and later passes read no further.
+const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -238,6 +241,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       let deletedEventCount = 0;
       let deletedReceiptCount = 0;
+      let legacyReceiptsThrough = 0;
       for (let cursor = 0; ;) {
         const rows = yield* sql<{ readonly sequence: number; readonly imported: number }>`
           SELECT
@@ -270,11 +274,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const rows = yield* sql<{
           readonly row_id: number;
           readonly command_id: string;
+          readonly legacy: number;
           readonly imported: number;
         }>`
           SELECT
             receipt.rowid AS row_id,
             receipt.command_id,
+            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS legacy,
             receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AND EXISTS (
               SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
               WHERE legacy_import.thread_id = receipt.aggregate_id
@@ -286,6 +292,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.command_id);
+        for (const row of rows) {
+          if (row.legacy === 1 && row.imported === 0) legacyReceiptsThrough = row.row_id;
+        }
         yield* Effect.yieldNow;
         if (obsolete.length > 0) {
           yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id IN ${sql.in(obsolete)}`;
@@ -296,7 +305,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         if (rows.length < PAGE_SIZE) break;
         cursor = rows.at(-1)?.row_id ?? cursor;
       }
-      return { deletedEventCount, deletedReceiptCount };
+      return { deletedEventCount, deletedReceiptCount, legacyReceiptsThrough };
     });
 
     // A run fork shows its source's history without copying it, through any chain of forks, and a
@@ -553,7 +562,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH}
+            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
+            ${LEGACY_RECEIPTS_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -587,12 +597,17 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
         const purgedRowCount = yield* purgeThreads(undefined, betweenPages);
 
+        const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
+        const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
         const legacy = yield* pruneImportedLegacyHistory(
           head,
-          bounds[0]?.receipt_row_id ?? 0,
+          Math.min(receiptRowId, legacyReceiptsThrough ?? receiptRowId),
           betweenPages,
         );
         deletedEventCount += legacy.deletedEventCount;
+        if (legacy.legacyReceiptsThrough !== legacyReceiptsThrough) {
+          yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
+        }
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
@@ -712,11 +727,23 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       hasSearchIndex: boolean,
       projected: number,
     ) {
-      // A live fork displays its source's inherited history after that source is deleted.
-      // Keep every thread reachable from a non-deleted fork (directly or transitively).
+      // Live forks, pending merge-backs, and active children retain their run-fork ancestry.
       const [retained] = yield* sql<{ readonly count: number }>`
           WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
             SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+            UNION
+            SELECT transfer.source_thread_id
+            FROM orchestration_v2_projection_context_transfers AS transfer
+            JOIN orchestration_v2_projection_threads AS target
+              ON target.thread_id = transfer.target_thread_id
+            WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+              AND target.deleted_at IS NULL
+            UNION
+            SELECT task.child_thread_id
+            FROM orchestration_v2_projection_subagents AS task
+            JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+            WHERE task.status IN ('idle', 'pending', 'running', 'waiting')
+              AND parent.deleted_at IS NULL
             UNION
             SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
             FROM orchestration_v2_projection_threads t
@@ -771,11 +798,23 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHERE project_id = ${projectId} AND deleted_at IS NULL
             `;
             if ((live?.count ?? 0) > 0) return 0;
-            // A live fork in another project keeps its source thread, and the project
-            // row that anchors that thread, until every fork is deleted too.
+            // References from live threads in another project also retain the source's project.
             const retained = yield* sql<{ readonly thread_id: string }>`
               WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
                 SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+                UNION
+                SELECT transfer.source_thread_id
+                FROM orchestration_v2_projection_context_transfers AS transfer
+                JOIN orchestration_v2_projection_threads AS target
+                  ON target.thread_id = transfer.target_thread_id
+                WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+                  AND target.deleted_at IS NULL
+                UNION
+                SELECT task.child_thread_id
+                FROM orchestration_v2_projection_subagents AS task
+                JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+                WHERE task.status IN ('idle', 'pending', 'running', 'waiting')
+                  AND parent.deleted_at IS NULL
                 UNION
                 SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
                 FROM orchestration_v2_projection_threads t

@@ -27,6 +27,13 @@ describe("CloudLink (local-only build)", () => {
       });
       expect(yield* link.updateLiveActivityPreference(true)).toEqual({ ok: false });
       expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:1")).toBeNull();
+      expect(
+        yield* link.linkFromHostRequest("http://127.0.0.1:1", {
+          relayUrl: "https://relay.example.test",
+          requestId: "request",
+          challenge: "challenge",
+        }),
+      ).toBe(false);
       expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:1")).toEqual({
         status: "not_linked",
       });

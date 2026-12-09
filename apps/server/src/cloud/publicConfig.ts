@@ -59,7 +59,7 @@ export function resolveRelayClientTracingConfig(): null {
   return null;
 }
 
-export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
+function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   const runtimeConfig = Config.NonEmptyString("T3CODE_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.mapEffect(validateRelayUrl),
@@ -172,8 +172,7 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+export const relayUrlConfig = makeRelayUrlConfig();
+
+// Credentials injected by a launcher cannot enable cloud enrollment in this build.
+export const hasCloudPublicConfig = false;

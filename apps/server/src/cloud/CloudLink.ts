@@ -302,6 +302,22 @@ export class CloudLink extends Context.Service<
       | EnvironmentAuth.ServerAuthInternalError
       | CliTokenManager.CloudCliTokenManagerError
     >;
+    /** Links with an approved host request's challenge. Returns false when the request is gone. */
+    readonly linkFromHostRequest: (
+      localOrigin: string,
+      request: {
+        readonly relayUrl: string;
+        readonly requestId: string;
+        readonly challenge: string;
+      },
+    ) => Effect.Effect<
+      boolean,
+      | CloudLinkBackgroundError
+      | CloudLinkAccountMismatchError
+      | CloudLinkRelayConfigInvalidError
+      | EnvironmentAuth.ServerAuthInternalError
+      | ManagedLimits.ManagedPolicyRefusedError
+    >;
     readonly registerManagedTunnelRecovery: (
       localOrigin: string,
       options?: { readonly retryRuntimeFailures?: boolean },
@@ -313,7 +329,6 @@ export class CloudLink extends Context.Service<
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
       localOrigin: string,
-      options?: { readonly requireConfirmedOrigin?: boolean },
     ) => Effect.Effect<
       boolean,
       | CloudLinkEndpointUnavailableError
@@ -369,6 +384,7 @@ const make = Effect.succeed(
     reconcileDesiredLinkIfStillDesired: Effect.fn("CloudLink.reconcileDesiredLinkIfStillDesired")(
       () => Effect.succeed(null),
     ),
+    linkFromHostRequest: Effect.fn("CloudLink.linkFromHostRequest")(() => Effect.succeed(false)),
     registerManagedTunnelRecovery: Effect.fn("CloudLink.registerManagedTunnelRecovery")(() =>
       Effect.succeed({ status: "not_linked" as const }),
     ),

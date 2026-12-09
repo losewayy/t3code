@@ -313,6 +313,12 @@ it.effect("keeps a deleted thread while a cleanup effect is pending, then purges
     const [message] = yield* sql<{ readonly rowid: number }>`
       SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId}
     `;
+    // Legacy indexes can still contain messages from already-deleted threads.
+    yield* sql`
+      INSERT INTO orchestration_v2_message_search (rowid, text)
+      SELECT rowid, json_extract(payload_json, '$.text')
+      FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId}
+    `;
     yield* insertEffect(sql, threadId, "effect:purge:pending", "pending");
     yield* insertEffect(sql, threadId, "effect:purge:settled", "succeeded");
 
@@ -536,6 +542,121 @@ it.effect("a failed cleanup effect blocks purge until it settles", () =>
 );
 
 const forkThreadId = "thread:purge-fork";
+
+it.effect.each([
+  { relation: "merge_back" as const, deletedProject: false, subject: "thread" },
+  { relation: "merge_back" as const, deletedProject: true, subject: "project" },
+  { relation: "subagent" as const, deletedProject: false, subject: "thread" },
+  { relation: "subagent" as const, deletedProject: true, subject: "project" },
+])(
+  "keeps a deleted $subject and run-fork ancestors until its live $relation relation resolves",
+  ({ relation, deletedProject }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const liveThreadId = "thread:purge-live-reference";
+
+      if (deletedProject) {
+        yield* sql`
+              INSERT INTO projection_projects
+                (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+              VALUES (${projectId}, 'Purge project', '/tmp/purge', '{}', ${now}, ${now}, ${now})
+            `;
+      }
+      yield* insertThread(sql, threadId, projectId);
+      yield* insertThread(sql, forkThreadId, projectId, { forkedFrom: threadId });
+      yield* insertThread(sql, childThreadId, projectId, { forkedFrom: forkThreadId });
+      yield* insertThread(sql, liveThreadId, "project:live", { deleted: false });
+      for (const id of [threadId, forkThreadId, childThreadId]) {
+        yield* insertThreadChildRows(sql, id);
+        yield* insertThreadEvents(sql, id);
+      }
+      yield* setProjectedSequence(sql);
+      if (relation === "merge_back") {
+        yield* sql`
+              INSERT INTO orchestration_v2_projection_context_transfers
+                (context_transfer_id, source_thread_id, target_thread_id, type, status,
+                 updated_at, payload_json)
+              VALUES ('transfer:live', ${childThreadId}, ${liveThreadId}, 'merge_back', 'pending',
+                      ${now}, '{}')
+            `;
+      } else {
+        yield* sql`
+              INSERT INTO orchestration_v2_projection_subagents
+                (subagent_id, thread_id, run_id, parent_node_id, child_thread_id, provider,
+                 origin, status, updated_at, payload_json)
+              VALUES ('subagent:live', ${liveThreadId}, 'run:live', 'node:live', ${childThreadId},
+                      'codex', 'app_owned', 'idle', ${now}, '{}')
+            `;
+      }
+
+      for (const status of relation === "subagent"
+        ? ["idle", "pending", "running", "waiting"]
+        : ["pending"]) {
+        if (relation === "subagent") {
+          yield* sql`
+                UPDATE orchestration_v2_projection_subagents SET status = ${status}
+                WHERE subagent_id = 'subagent:live'
+              `;
+        }
+        assert.deepEqual(yield* maintenance.purgeDeleted(), {
+          deletedThreadCount: 0,
+          deletedProjectCount: 0,
+        });
+        assert.equal(
+          (yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+                WHERE project_id = ${projectId}`)[0]?.count,
+          3,
+        );
+        for (const id of [threadId, forkThreadId, childThreadId]) {
+          assert.equal(yield* countForThread(sql, "orchestration_v2_projection_messages", id), 1);
+          assert.equal(yield* countForThread(sql, "orchestration_v2_projection_runs", id), 1);
+        }
+        if (deletedProject) {
+          assert.equal(
+            (yield* sql`SELECT COUNT(*) AS count FROM projection_projects
+                  WHERE project_id = ${projectId}`)[0]?.count,
+            1,
+          );
+        }
+      }
+
+      if (relation === "merge_back") {
+        yield* sql`
+              UPDATE orchestration_v2_projection_context_transfers SET status = 'delivered'
+              WHERE context_transfer_id = 'transfer:live'
+            `;
+      } else {
+        yield* sql`
+              UPDATE orchestration_v2_projection_subagents SET status = 'completed'
+              WHERE subagent_id = 'subagent:live'
+            `;
+      }
+      assert.deepEqual(yield* maintenance.purgeDeleted(), {
+        deletedThreadCount: 3,
+        deletedProjectCount: deletedProject ? 1 : 0,
+      });
+      assert.equal(
+        (yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+              WHERE project_id = ${projectId}`)[0]?.count,
+        0,
+      );
+      for (const id of [threadId, forkThreadId, childThreadId]) {
+        assert.equal(yield* countForThread(sql, "orchestration_v2_projection_messages", id), 0);
+        assert.equal(yield* countForThread(sql, "orchestration_v2_projection_runs", id), 0);
+      }
+      assert.equal(
+        (yield* sql`SELECT COUNT(*) AS count FROM projection_projects
+              WHERE project_id = ${projectId}`)[0]?.count,
+        0,
+      );
+      assert.equal(
+        (yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${liveThreadId} AND deleted_at IS NULL`)[0]?.count,
+        1,
+      );
+    }).pipe(Effect.provide(layer)),
+);
 
 it.effect("keeps a deleted source thread while a live fork needs its history", () =>
   Effect.gen(function* () {

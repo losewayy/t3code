@@ -5,6 +5,12 @@ All notable changes in this unofficial fork are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15] - 2026-12-09
+
+- Merged upstream through `2d4fe8905`, using `fcfe62c99` as the previous synchronization baseline, including the new subagent panel and detached thread windows.
+- Kept local MCP recovery, physical SQLite cleanup, targeted Windows resource monitoring, Chinese defaults, and Pi Standard/Fast model choices.
+- Kept telemetry, OTLP exports, Clerk, cloud relay, automatic updates, and mobile/marketing targets disabled or excluded.
+
 ## [0.1.13] - 2026-12-02
 
 - Synced upstream changes through `fcfe62c9` (from review watermark `46f558a4`) across server, web, desktop, providers, client-runtime, shared packages, and docs.
