@@ -4,8 +4,14 @@ import {
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
-import { PI_CODEX_FAST, PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+import {
+  PI_ANTHROPIC_FAST_MODE_MODELS,
+  PI_CODEX_FAST,
+  PI_STANDARD_SERVICE_TIER,
+} from "./modelCapabilities.ts";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -16,6 +22,14 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+// Pi reports no compaction settings over RPC, so the extension reports its model's compaction
+// point as this status whenever a turn starts or the model changes.
+export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
+// Turns that status on; T3 sends it before each turn while background compaction is on.
+export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+// Pi's built-in compaction.reserveTokens.
+const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -40,6 +54,14 @@ const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const STANDARD_SERVICE_TIER = ${JSON.stringify(PI_STANDARD_SERVICE_TIER)};
 const CODEX_FAST = ${JSON.stringify(PI_CODEX_FAST)};
+const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
+const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
+const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
+const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
+const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
+const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -346,14 +368,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
+    if (!/\\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
-      const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
+    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
+      const token = match[1] ?? "";
+      let end = token.length;
+      while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+      const name = token.slice(0, end);
+      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -383,6 +409,102 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
     },
+  });
+
+  // Off until T3 asks, so the status exists only while background compaction is on.
+  let reportsCompactionPoint = false;
+  const reportCompactionPoint = (model, ctx, cleared = false) => {
+    if (!reportsCompactionPoint) return;
+    const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+    const compaction = settings?.compaction ?? {};
+    const key = model === undefined ? undefined : model.provider + "/" + model.id;
+    const reserve = settings === undefined || key === undefined || compaction.enabled === false
+      ? undefined
+      : compaction.modelOverrides?.[key]?.reserveTokens ??
+        compaction.reserveTokens ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
+    const tokens = reserve === undefined ? 0 : (model.contextWindow ?? 0) - reserve;
+    ctx.ui.setStatus(
+      COMPACTION_POINT_STATUS,
+      tokens > 0 || cleared ? JSON.stringify({ model: key, tokens, cleared: cleared || undefined }) : undefined,
+    );
+  };
+  pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
+  const invalidateCompaction = (model, ctx) => {
+    const cleared = preparedCompaction !== undefined;
+    preparedCompaction = undefined;
+    reportCompactionPoint(model, ctx, cleared);
+  };
+  pi.on("model_select", (event, ctx) => invalidateCompaction(event.model, ctx));
+  pi.on("session_shutdown", (event, ctx) => {
+    // A reload replaces the extension but keeps the same session and model.
+    if (event.reason === "reload") invalidateCompaction(undefined, ctx);
+  });
+  pi.registerCommand(COMPACTION_POINT_COMMAND, {
+    description: "Report where Pi compacts, for T3 Code's background compaction",
+    handler: async (args, ctx) => {
+      reportsCompactionPoint = args.trim() !== "off";
+      if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
+      else ctx.ui.setStatus(COMPACTION_POINT_STATUS, undefined);
+    },
+  });
+
+  // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
+  // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
+  // branch. A later context edit can replace or remove a message the summary already covers.
+  type PreparedCompaction = {
+    sessionFile: string;
+    model: string;
+    leafId: string;
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+    estimatedTokensAfter: number;
+    usage?: unknown;
+    details?: unknown;
+  };
+  let preparedCompaction: PreparedCompaction | undefined;
+  pi.registerCommand(PREPARED_COMPACTION_COMMAND, {
+    description: "Hand Pi a compaction T3 Code prepared on a copy of this session",
+    handler: async (args) => {
+      const encoded = args.trim();
+      preparedCompaction = encoded
+        ? JSON.parse(Buffer.from(encoded, "base64").toString("utf8"))
+        : undefined;
+    },
+  });
+  pi.on("session_compact", () => {
+    preparedCompaction = undefined;
+  });
+  pi.on("session_before_compact", (event, ctx) => {
+    const prepared = preparedCompaction;
+    if (prepared === undefined || event.customInstructions) return;
+    if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
+    if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
+    const entries = event.branchEntries;
+    const leaf = entries.findIndex((entry) => entry.id === prepared.leafId);
+    const kept = entries.findIndex((entry) => entry.id === prepared.firstKeptEntryId);
+    if (leaf === -1 || kept === -1 || kept > leaf) return;
+    if (entries.slice(leaf + 1).some((entry) =>
+      entry.type === "compaction" || entry.type === "context_edit"
+    )) return;
+    // Everything since the cut stays, so skip a copy that would leave Pi over its compaction point.
+    const after =
+      prepared.estimatedTokensAfter +
+      Math.max(0, event.preparation.tokensBefore - prepared.tokensBefore);
+    const contextWindow = ctx.model?.contextWindow;
+    const reserve = event.preparation.settings?.reserveTokens;
+    if (!Number.isFinite(reserve) || reserve < 0) return;
+    // Written so a missing or non-numeric value never counts as fitting.
+    if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
+    return {
+      compaction: {
+        summary: prepared.summary,
+        firstKeptEntryId: prepared.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+        usage: prepared.usage,
+        details: prepared.details,
+      },
+    };
   });
 
   // An image whose declared type disagrees with its bytes makes Anthropic reject the request, and it
@@ -442,14 +564,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const codexFast = model?.provider === CODEX_FAST.provider &&
       model.api === CODEX_FAST.api && CODEX_FAST.baseUrls.includes(model.baseUrl) &&
       CODEX_FAST.modelIds.includes(model.id) && replacement.model === model.id;
-    if (
-      serviceTier !== undefined &&
-      (serviceTier === STANDARD_SERVICE_TIER
-        ? codexFast
-        : Array.isArray(tiers)
-          ? tiers.some((tier) => tier?.id === serviceTier)
-          : codexFast && serviceTier === CODEX_FAST.tier.id)
-    ) {
+    const advertised =
+      serviceTier !== undefined && serviceTier !== STANDARD_SERVICE_TIER &&
+      Array.isArray(tiers) &&
+      tiers.some((tier) => tier?.id === serviceTier);
+    // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
+    if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
+      if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
+        replacement.speed = "fast";
+        changed = true;
+      }
+    } else if (advertised || (codexFast && (serviceTier === STANDARD_SERVICE_TIER ||
+      (!Array.isArray(tiers) && serviceTier === CODEX_FAST.tier.id)))) {
       replacement.service_tier = serviceTier;
       changed = true;
     }

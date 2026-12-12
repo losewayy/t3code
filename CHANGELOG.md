@@ -5,6 +5,12 @@ All notable changes in this unofficial fork are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.16] - 2026-12-13
+
+- Merged upstream through `93dba8261` from `2d4fe8905`, including thread groups, terminal search, file selection quotes, larger direct uploads, and dictation improvements.
+- Kept Pi's Standard and Fast choices for supported Codex models alongside upstream Anthropic fast mode. Next-prompt suggestions remain opt-in to avoid extra provider requests.
+- Preserved the fork's local diagnostics, MCP recovery, SQLite cleanup, Windows monitoring, Chinese defaults, and privacy exclusions.
+
 ## [0.1.15] - 2026-12-09
 
 - Merged upstream through `2d4fe8905`, using `fcfe62c99` as the previous synchronization baseline, including the new subagent panel and detached thread windows.

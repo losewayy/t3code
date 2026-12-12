@@ -71,6 +71,8 @@
         "koffi",
         "speech-rule-engine",
         "transcribe-cpp",
+        // Required by name inside the cleanup tagger's inline worker.
+        "onnxruntime-node",
       ],
     },
     "apps/desktop": {
@@ -106,7 +108,8 @@
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
     "apps/docs": {
-      "entry": ["blume.config.ts!"],
+      // The blume CLI loads its config and component overrides by file name.
+      "entry": ["blume.config.ts!", "components.ts!"],
     },
     "packages/*": {
       // These workspace packages are private to this monorepo. Entry exports stay

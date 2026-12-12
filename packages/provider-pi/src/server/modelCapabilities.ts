@@ -31,6 +31,13 @@ export const EMPTY_PI_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabil
 
 export const PI_STANDARD_SERVICE_TIER = "default";
 
+// Anthropic fast mode uses speed rather than service_tier.
+export const PI_ANTHROPIC_FAST_MODE_MODELS = [
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+  "claude-opus-5-5",
+] as const;
+
 // The built-in Pi catalog omits tiers. These models advertise priority in the Codex catalog.
 export const PI_CODEX_FAST = {
   provider: "openai-codex",
@@ -88,6 +95,12 @@ function serviceTierDescriptor(model: unknown): ProviderOptionDescriptor | undef
   let tiers: ReadonlyArray<unknown>;
   if (Array.isArray(advertised)) {
     tiers = advertised;
+  } else if (
+    advertised == null &&
+    recordField(model, "api") === "anthropic-messages" &&
+    PI_ANTHROPIC_FAST_MODE_MODELS.some((id) => id === recordField(model, "id"))
+  ) {
+    tiers = [{ id: "fast", name: "Fast" }];
   } else {
     if (
       recordField(model, "provider") !== PI_CODEX_FAST.provider ||
