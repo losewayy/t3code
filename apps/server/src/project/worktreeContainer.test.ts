@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Windows junctions need the explicit Node symlink type.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Windows junctions need the explicit Node symlink type.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";

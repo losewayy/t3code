@@ -55,7 +55,7 @@ const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
 
 // Relay tracing is disabled in this build: no remote trace URL, dataset, or token
 // is ever produced, whatever the environment or build-time constants say.
-export function resolveRelayClientTracingConfig(): null {
+export function resolveRelayClientTracingConfig(_input?: unknown): null {
   return null;
 }
 
@@ -172,7 +172,9 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
+export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+
 export const relayUrlConfig = makeRelayUrlConfig();
 
 // Credentials injected by a launcher cannot enable cloud enrollment in this build.
-export const hasCloudPublicConfig = false;
+export { hasCloudPublicConfig } from "./hasCloudPublicConfig.ts";

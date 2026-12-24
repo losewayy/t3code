@@ -1,4 +1,4 @@
-import type { RelayClientInstallProgressEvent } from "@t3tools/contracts";
+import type { RelayClientInstallProgressEvent } from "@t3tools/contracts/relayClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 
 import * as HostProcess from "./HostProcess.ts";
 
-export const CLOUDFLARED_VERSION = "2026.10.4";
+export const CLOUDFLARED_VERSION = "2026.12.2";
 
 export type RelayClientExecutableSource = "override" | "managed" | "path";
 

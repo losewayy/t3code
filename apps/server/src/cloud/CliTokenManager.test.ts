@@ -42,11 +42,18 @@ const layerWith = (
             );
           }),
         ),
-        Layer.mock(ServerSecretStore.ServerSecretStore)({ get }),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ),
+        Layer.succeed(
+          ServerSecretStore.ServerSecretStore,
+          ServerSecretStore.ServerSecretStore.of({
+            get,
+            set: () => Effect.void,
+            create: () => Effect.succeed(false),
+            getOrCreateRandom: () => Effect.succeed(new Uint8Array(32)),
+            remove: () => Effect.void,
+          }),
+        ),
+        ExternalLauncher.layer,
+      ).pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
     ),
     Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
   );

@@ -28,10 +28,11 @@ const layerDesktopClerk = (
       Effect.sync(() => {
         events.push(`setPath:${name}:${value}`);
       }),
-    requestSingleInstanceLock: Effect.sync(() => {
-      events.push("requestSingleInstanceLock");
-      return lockHeld;
-    }),
+    requestSingleInstanceLock: () =>
+      Effect.sync(() => {
+        events.push("requestSingleInstanceLock");
+        return lockHeld;
+      }),
     quit: Effect.sync(() => {
       events.push("quit");
     }),
@@ -110,7 +111,7 @@ describe("DesktopClerk", () => {
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       const before = events.length;
-      yield* clerk.configure;
+      yield* clerk.configure();
       assert.equal(events.length, before);
       assert.isUndefined(DesktopClerk.desktopClerkFrontendApiHostname);
     }).pipe(Effect.provide(layerDesktopClerk(true, events, "darwin")));

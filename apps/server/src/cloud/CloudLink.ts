@@ -2,7 +2,7 @@ import {
   type EnvironmentCloudLinkStateResult,
   type EnvironmentCloudPreferencesRequest,
   type EnvironmentCloudRelayConfigResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import {
   type RelayCloudEnvironmentHealthRequest,
   type RelayCloudMintCredentialRequest,
@@ -111,6 +111,15 @@ export class CloudLinkProofRejectedError extends Schema.TaggedError<CloudLinkPro
   }
 }
 
+export class CloudLinkProofUnavailableError extends Schema.TaggedError<CloudLinkProofUnavailableError>()(
+  "CloudLinkProofUnavailableError",
+  { request: SignedRelayRequest },
+) {
+  override get message(): string {
+    return `Cloud ${this.request} request cannot be checked yet; retry later.`;
+  }
+}
+
 export class CloudLinkProofReplayedError extends Schema.TaggedError<CloudLinkProofReplayedError>()(
   "CloudLinkProofReplayedError",
   { request: SignedRelayRequest },
@@ -191,6 +200,7 @@ export type CloudLinkError =
   | CloudLinkOriginInvalidError
   | CloudLinkProofRejectedError
   | CloudLinkProofReplayedError
+  | CloudLinkProofUnavailableError
   | CloudLinkRelayConfigInvalidError
   | CloudLinkTunnelSupersededError;
 
@@ -275,6 +285,7 @@ export class CloudLink extends Context.Service<
       request: RelayCloudEnvironmentHealthRequest,
     ) => Effect.Effect<
       RelayEnvironmentHealthResponse,
+      | CloudLinkProofUnavailableError
       | CloudLinkProofRejectedError
       | CloudLinkProofReplayedError
       | CloudLinkInternalError
@@ -285,6 +296,7 @@ export class CloudLink extends Context.Service<
       request: RelayCloudMintCredentialRequest,
     ) => Effect.Effect<
       RelayEnvironmentMintResponse,
+      | CloudLinkProofUnavailableError
       | CloudLinkProofRejectedError
       | CloudLinkProofReplayedError
       | CloudLinkInternalError
@@ -399,3 +411,8 @@ const make = Effect.succeed(
 );
 
 export const layer = Layer.effect(CloudLink, make);
+
+export const layerWithAwarenessCatchUp = (
+  _requestAwarenessCatchUp: () => Effect.Effect<void> = () => Effect.void,
+  _forgetAwarenessLink: Effect.Effect<void> = Effect.void,
+) => layer;

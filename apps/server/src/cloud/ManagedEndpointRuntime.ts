@@ -72,6 +72,12 @@ export function isRejectedRelayClientTunnelOutput(line: string): boolean {
   );
 }
 
+export interface CloudManagedEndpointRecoveryRequest {
+  readonly config: RelayManagedEndpointRuntimeConfig;
+  readonly tunnelRejected: boolean;
+  readonly nextRejection: Effect.Effect<void>;
+}
+
 export class CloudManagedEndpointRuntime extends Context.Service<
   CloudManagedEndpointRuntime,
   {
@@ -82,7 +88,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
     /** Emits when a connector registers a connection or its readiness changes. */
     readonly readinessChanged: Stream.Stream<void>;
-    readonly recoveryRequests: Stream.Stream<RelayManagedEndpointRuntimeConfig>;
+    readonly recoveryRequests: Stream.Stream<CloudManagedEndpointRecoveryRequest>;
     readonly requestRecovery: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<void>;
     /**
      * Restarts the connector if it still runs as `pid` and `stillDead` holds once it has
@@ -93,6 +99,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
     readonly tunnelConnected: Stream.Stream<void>;
+    readonly tunnelWanted: Stream.Stream<boolean>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("t3/cloud/ManagedEndpointRuntime/CloudManagedEndpointRuntime") {}
@@ -112,6 +119,7 @@ const make = Effect.succeed(
       Effect.succeed(false),
     ),
     tunnelConnected: Stream.empty,
+    tunnelWanted: Stream.make(false),
     withLinkStateLock: Effect.fn("CloudManagedEndpointRuntime.withLinkStateLock")(
       <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
     ),

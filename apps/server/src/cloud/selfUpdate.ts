@@ -1,11 +1,11 @@
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import {
   ServerSelfUpdateError,
-  type ServerSelfUpdateCapability,
   type ServerSelfUpdateInput,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateProgressStage,
   type ServerSelfUpdateResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -53,6 +53,11 @@ export class ServerSelfUpdate extends Context.Service<
  * updates can go. The boot service says so through its IPC context. The SSH launcher and the
  * install script's `t3` start this home's pinned runtime directly, without one.
  */
+export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(
+  (_input: { readonly baseDir: string; readonly managed: boolean; readonly staged?: string }) =>
+    Effect.succeed([] as ReadonlyArray<string>),
+);
+
 export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on_start")(
   function* (input: { readonly baseDir: string; readonly managed: boolean }) {
     const fs = yield* FileSystem.FileSystem;

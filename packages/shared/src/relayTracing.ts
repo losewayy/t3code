@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import type { HttpClient } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -136,11 +136,20 @@ export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
   });
 }
 
+export interface RelayTracingConsent {
+  readonly current: () => number | null;
+  readonly update: () => void;
+}
+
+export function makeConsent(_isAllowed: () => boolean): RelayTracingConsent {
+  return { current: () => null, update: () => {} };
+}
+
 /** Spans started while `isEnabled` says no stay local instead of being exported. */
 export function layer(
   _config: RelayClientTracingConfig | null,
   _resource: RelayClientTracingResource,
-  _options?: { readonly isEnabled?: () => boolean },
+  _options?: { readonly consent?: RelayTracingConsent; readonly isEnabled?: () => boolean },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
   // This local fork never exports relay spans, so no OTLP exporter or Axiom headers exist.
   return Layer.succeed(RelayClientTracer, Option.none());

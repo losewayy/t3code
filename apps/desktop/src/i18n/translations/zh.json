@@ -7,40 +7,28 @@
   "0d4569fb5cff90e0": "正在检查新版本…",
   "be924a534cb8ecc5": ["版本 ", ["version"], " 可用。它可能包含修复。"],
   "72dea87608e4858d": ["更新到 ", ["version"]],
-  "f5d6ce2d99bfd656": ["正在下载 ", ["version"], "。下载完成后 T3 Code 将重启。"],
-  "0bd4046617777107": [
-    "正在下载 ",
-    ["version"],
-    "（",
-    ["percent"],
-    "%）。下载完成后 T3 Code 将重启。"
-  ],
+  "6c20f0e321c37953": ["正在下载 ", ["version"], "。"],
+  "c94fd55a1205c79a": ["正在下载 ", ["version"], "（", ["percent"], "%）。"],
   "d9798df2bfdb7606": "你的组织托管策略阻止了 T3 Code 启动。请将以下详细信息发送给你的 IT 管理员。",
+  "1b72f23fba113a64": "此版本的 T3 Code 不支持该数据库的迁移历史记录。请使用上次向此数据库写入数据的版本，或安装兼容的更新。",
   "c92718b6fe31d19d": "T3 Code 无法启动",
   "2a1bb6d6e945a5e9": "复制详情",
   "36376190a4b2e0fa": "退出",
   "8ac85f6f6b935f15": "服务器没有输出任何内容。",
+  "7ac6c5e098aabe51": "wslpath 等待 WSL 响应超时。",
+  "4b99117c06a10209": ["版本 ", ["version"], "。日志：", ["logDir"]],
   "c7854618856ecd2f": ["版本 ", ["version"], "。T3 Code 会在后台重试。日志：", ["logDir"]],
   "4f12f349194f1c68": "WSL 后端仍不可用",
   "1f0546c43b56fda7": "本次启动 T3 Code 将使用 Windows 后端，并在下次启动应用时重试 WSL。",
   "1d2cdba7f33a334f": "WSL 后端无法启动",
   "c3833e8fb4e7d79b": "正在回退到 Windows 后端，以便打开 T3 Code。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
-  "f8a451b31416092a": [
-    "T3 Code 后台服务正在使用此 T3 主目录（PID ",
-    ["pid"],
-    "，端口 ",
-    ["port"],
-    "，版本 ",
-    ["version"],
-    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+  "f0c0472d40ded9c8": [
+    "另一个 T3 Code 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中传入 `",
+    ["flag"],
+    "`。然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。"
   ],
-  "d330689bf4d09b3c": [
-    "T3 Code 后台服务正在使用此 T3 主目录（PID ",
-    ["pid"],
-    "，端口 ",
-    ["port"],
-    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
-  ],
+  "da633553704329ef": ["T3 Code 后台服务正在使用此 T3 主目录（PID ", ["pid"], "，端口 ", ["port"], "，版本 ", ["version"], "）。请使用 `", ["command"], "` 停止它，然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"],
+  "8d2a42527fff502b": ["T3 Code 后台服务正在使用此 T3 主目录（PID ", ["pid"], "，端口 ", ["port"], "）。请使用 `", ["command"], "` 停止它，然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"],
   "57a607f86f2e172e": [
     "另一个 T3 Code 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
     ["pid"],
@@ -123,17 +111,7 @@
   "2a756fa33474e953": "重启",
   "ff98238d55935e08": "检查更新失败",
   "fd5639b545281ae6": "无法检查更新。",
-  "e370358afa225f8f": [
-    "此 ",
-    ["build"],
-    " 构建无法自行从 ",
-    ["saved"],
-    " 通道更新。请将更新通道切回 ",
-    ["build"],
-    "，或使用“更新通道”旁的“查看”重新尝试切换到 ",
-    ["saved"],
-    "。"
-  ],
+  "e370358afa225f8f": ["此 ", ["build"], " 构建无法自行从 ", ["saved"], " 通道更新。请将更新通道切回 ", ["build"], "，或使用“更新通道”旁的“查看”重新尝试切换到 ", ["saved"], "。"],
   "1f5f812f6dfbddce": "发生未知错误，请稍后重试。",
   "21f3082feec7a4a3": "更新不可用",
   "f50c240922fc42a6": "目前无法自动更新。",
@@ -199,12 +177,10 @@
   "7b82ecc522028dbb": "复制图片",
   "a99041bf11de0677": "桌面配置",
   "4188ef53a7b02ef1": "图片",
+  "c38ec1ad5100c82e": "需要手动更新",
+  "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
+  "9836bb67559ddebc": "打开下载页面",
   "891983c672dc4fbe": "This T3 Code data directory is unavailable",
-  "3f443b40d85d9b3d": [
-    "Version ",
-    ["version"],
-    " started correctly on this computer. This local build cannot download it again."
-  ],
   "9487acbd6b483467": "This local build has no update source. Copy the details below and start T3 Code again.",
   "917ddcb32d1c8063": "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server, then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "7e325644fa9815b9": "Updates are unavailable in this T3 Code build."

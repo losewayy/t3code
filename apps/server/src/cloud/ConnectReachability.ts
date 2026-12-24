@@ -1,15 +1,20 @@
 import {
   connectReachabilityHelpUrl,
   type EnvironmentConnectReachability,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import type { TailscaleExitNode } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
+import type { RuntimeConnectTunnel } from "../serverRuntimeState.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
+
+export const PUBLICATION_WAIT = Duration.seconds(10);
 
 const TUNNEL_EDGE_PORT = 7844;
 
@@ -187,6 +192,7 @@ export class ConnectReachability extends Context.Service<
   {
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
+    readonly tunnelChanges: Stream.Stream<typeof RuntimeConnectTunnel.Type | null>;
     /** The last result, if it was checked against the tunnel the caller sees running now. */
     readonly latest: (
       tunnel: CheckedTunnel,
@@ -206,6 +212,7 @@ const make = Effect.succeed(
       hint: null,
       fix: "Nothing to do: this build stays local.",
     })),
+    tunnelChanges: Stream.empty,
     latest: Effect.fn("ConnectReachability.latest")(() => Effect.succeedNone),
   }),
 );
