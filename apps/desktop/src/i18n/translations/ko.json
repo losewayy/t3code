@@ -185,7 +185,6 @@
   "c38ec1ad5100c82e": "수동 업데이트 필요",
   "50423d47fe8e463f": "이 복사본은 업데이트를 설치할 수 없습니다. AppImage를 직접 실행하거나 Ubuntu 또는 Debian에서 .deb 패키지를 설치하세요.",
   "9836bb67559ddebc": "다운로드 페이지 열기",
-  "891983c672dc4fbe": "This T3 Code data directory is unavailable",
   "9487acbd6b483467": "This local build has no update source. Copy the details below and start T3 Code again.",
   "917ddcb32d1c8063": "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server, then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "7e325644fa9815b9": "Updates are unavailable in this T3 Code build."

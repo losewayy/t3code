@@ -306,6 +306,7 @@ overrides:
   '@react-native-menu/menu': 2.0.0
   '@react-navigation/native-stack': 7.21.0
   dbus-next: 0.10.2
+  playwright-core: 1.64.1
   node-pty: 1.2.0-beta.15
   prosemirror-view: 1.42.3
   '@e2e-dev/core': 0.24.0
@@ -398,7 +399,7 @@ patchedDependencies:
   '@effect/platform-node-shared@4.2.2': 95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
-  '@legendapp/list@3.9.0': 3946145f1f8b4abedf27b95d68b0859ecdb8c3633df7495f83052855781748ba
+  '@legendapp/list@3.9.0': 00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a
   '@microsoft/copilot-sdk@2.0.16': 574004af7bf5ac3f41b5f6fec93d45c670e6415c02dcbbb0e31fb6a80e8288bc
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
@@ -420,6 +421,7 @@ patchedDependencies:
   micromark-extension-llm-math@3.1.0: 3652a497931824c56cb3f80628e9ffccc1781ff89ca9e07c08d3395a776e7ff2
   micromark@4.0.2: 32ec954ba995c4df88b7ae7d27b226b8b0d8cf555a3fb967db47d4e499d5b42a
   node-pty@1.2.0-beta.15: baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff
+  playwright-core@1.64.1: caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794
   prosemirror-view@1.42.3: 44e8c5e64c27d3912e6b85f9781737c7bfebaaaac51a16dd5aee3e394892c6f8
   ws@8.22.0: c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f
 
@@ -498,7 +500,7 @@ importers:
         version: 3.3.6
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1
+        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
       react-grab:
         specifier: ^0.1.32
         version: 0.1.44(react@19.3.0)
@@ -546,14 +548,14 @@ importers:
         specifier: 0.3.326
         version: 0.3.326(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
       '@betteroffice/docx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/pptx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/xlsx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@breezystack/lamejs':
         specifier: 1.2.7
         version: 1.2.7
@@ -673,7 +675,7 @@ importers:
         version: 1.31.1
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1
+        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -784,20 +786,20 @@ importers:
         specifier: 1.9.0
         version: 1.9.0(patch_hash=e830e9a15424f8f82054d6e1a60a297f7a2b855b7d9f9d2637e71327f33a552e)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@betteroffice/docx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/fonts':
-        specifier: 0.6.0
-        version: 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.6.1
+        version: 0.6.1(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/fonts-cjk':
-        specifier: 0.6.0
-        version: 0.6.0
+        specifier: 0.6.1
+        version: 0.6.1
       '@betteroffice/pptx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/xlsx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@clerk/react':
         specifier: 6.22.1
         version: 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -824,7 +826,7 @@ importers:
         version: 5.3.0
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=3946145f1f8b4abedf27b95d68b0859ecdb8c3633df7495f83052855781748ba)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -838,8 +840,8 @@ importers:
         specifier: 1.0.0
         version: 1.0.0(patch_hash=0c01b47b4b1c43f5e2b22b87bc709cf1c84794ff5739a159c87d7857f1644ce8)(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       '@pierre/words':
-        specifier: file:deps/pierre-words-0.2.2-t3.9-95a24f16.tgz
-        version: file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
+        specifier: file:deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz
+        version: file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -1154,6 +1156,9 @@ importers:
       '@zip.js/zip.js':
         specifier: 2.25.0
         version: 2.25.0(patch_hash=62b608aaa02ac3c9e1307c4980f1544b74574da22b26fbca9c29ef8724a6911d)
+      diff:
+        specifier: 8.0.3
+        version: 8.0.3
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
@@ -1761,6 +1766,9 @@ importers:
 
   packages/shared:
     dependencies:
+      '@lezer/markdown':
+        specifier: 1.8.3
+        version: 1.8.3
       '@noble/curves':
         specifier: 'catalog:'
         version: 1.9.1
@@ -1785,9 +1793,6 @@ importers:
       hast-util-sanitize:
         specifier: ^5.0.2
         version: 5.0.2
-      jsonc-parser:
-        specifier: 'catalog:'
-        version: 3.3.1
       jszip:
         specifier: 'catalog:'
         version: 3.10.1
@@ -2193,6 +2198,9 @@ importers:
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
     devDependencies:
       '@effect/platform-node':
         specifier: 4.2.0
@@ -2353,7 +2361,7 @@ importers:
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1
+        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
       plist:
         specifier: 'catalog:'
         version: 3.1.1
@@ -2824,17 +2832,20 @@ packages:
       '@types/react':
         optional: true
 
-  '@betteroffice/docx@0.7.1':
-    resolution: {integrity: sha512-FudlzEIaxTW/4o21+sN7x9t89m1G/yiNzr8Q6SGzI/4sSOwOFxC+/KlpGiMzAzxV0gCsEn1eN7dOFEpmMiE2BA==}
+  '@betteroffice/docx@0.8.0':
+    resolution: {integrity: sha512-TAqTFaitSy7I42t9GCbZANJQ8KPTWM0rJwsHtdwEOhUOzLphRRlXggCLONFvicS4lOZts1pYE9eULlK8Z2tKLg==}
 
-  '@betteroffice/fonts-cjk@0.6.0':
-    resolution: {integrity: sha512-2yRb2rW5KgCA76FLVoBTgna+VRJ42vVZXrBca9pICDFm4cm9kUZw/isP90hUyIi4lOAC/AvEzXRKsH+WqEsnkw==}
+  '@betteroffice/fonts-cjk@0.6.1':
+    resolution: {integrity: sha512-q5UHD34nsmiwF2Di2U+CYxw0PBUtYh5otV+6nlvVmJ0fxArc5O45kQcq8qNNzvDsWpekgtv8ZPutpXYgPtVQoA==}
 
-  '@betteroffice/fonts-latin@0.6.0':
-    resolution: {integrity: sha512-UYjd2sZ7ntJLgkD8TPOxjZlzckBImEzl7gHzat+sbOpzveVVSrPyTCM5y9FUGYunQRqcrapdHHWMdHOh3DJcMg==}
+  '@betteroffice/fonts-latin@0.6.1':
+    resolution: {integrity: sha512-/L9qijzwi9l3OOlFbBqLZKCkGiFMY0B6IiRVcELBk6I/qU8fqAAJVrp/+Ppb4RY4GTTouNKBv6Fi3hh+dIDG+g==}
 
-  '@betteroffice/fonts@0.6.0':
-    resolution: {integrity: sha512-BhSo1j8uvR8P8BRhzUVA6mdZVT0YlKeX1dgAvHlH9+5J26QEq/zQJcb3p1RdXY5MNO2edx5RBGK7WIxa3k5P5Q==}
+  '@betteroffice/fonts-latin@0.6.2':
+    resolution: {integrity: sha512-26W7AY/H9mLQ4/q/oGRKuaNpO+aOdYzE9x85JaHL+3qxTaEok7rrGIgWnXHjyNgqoJrZJ1IMvryemZ4Z7Le3iA==}
+
+  '@betteroffice/fonts@0.6.1':
+    resolution: {integrity: sha512-daJwJGq5zL27HvKSzTv6BVbSu1SW0u7TzHvwtDw4RMsXyr/F33BBjWMNuJ04JYrBlhQ6XdHvWX7Y6EDcXhpVKQ==}
     peerDependencies:
       '@betteroffice/fonts-cjk': ^0
       '@betteroffice/fonts-intl': ^0
@@ -2844,11 +2855,22 @@ packages:
       '@betteroffice/fonts-intl':
         optional: true
 
-  '@betteroffice/pptx@0.7.1':
-    resolution: {integrity: sha512-URWRz8+dL4GeuaRkCDX9ptbrZkChP/qFS6X/QjWCxFruA/Xz0eRMuO+/MPltg9Ey2vkqKL5ikN2LaMOb6t9XiQ==}
+  '@betteroffice/fonts@0.6.2':
+    resolution: {integrity: sha512-tj7VY5f3Hkbu9wUIvbgbbbHqQEewgnIcfTPKcOf+ZMdYhmDbq7ZY4m9fa/m6CbPknPvz/FpwdSeIHjB6E1kWYQ==}
+    peerDependencies:
+      '@betteroffice/fonts-cjk': ^0
+      '@betteroffice/fonts-intl': ^0
+    peerDependenciesMeta:
+      '@betteroffice/fonts-cjk':
+        optional: true
+      '@betteroffice/fonts-intl':
+        optional: true
 
-  '@betteroffice/xlsx@0.7.1':
-    resolution: {integrity: sha512-S2L6JoYQJ1o6vX0ubgM/a2SDMNwj2FKZ9wiH0VFfkzM948ybiJBQ1zyA2aQaVJ86dPtBMf1vIqAZ+VZZFSQhyQ==}
+  '@betteroffice/pptx@0.8.0':
+    resolution: {integrity: sha512-VP5EPYWsOyfkmoN4jNdPRXbFOqOU3/m5mjTS/6KoNfPwNGGaO/2BUZ8Rt5q/CTXMkFjvCIfR1/g22Tw9SMxO8w==}
+
+  '@betteroffice/xlsx@0.8.0':
+    resolution: {integrity: sha512-zUKvvCgdJnunH3BlDwQOa/GIt31naqHGoqAf6Gh/4/FiTCBIxHyXDM5QW72xl/B52QDDjeOdI4SieTLSgTU+YQ==}
 
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
@@ -4127,6 +4149,15 @@ packages:
         optional: true
       react-native:
         optional: true
+
+  '@lezer/common@1.5.7':
+    resolution: {integrity: sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg==}
+
+  '@lezer/highlight@1.2.5':
+    resolution: {integrity: sha512-O1GMVKgtf5YspFaRzpmqkVgMtIk2HG9uMAbH6wdAIdNh3TVzCsch/+cRi+6l2//UGDKe6NB9BW3cvuR5ezMQ0w==}
+
+  '@lezer/markdown@1.8.3':
+    resolution: {integrity: sha512-rI5BN6IpWmigtUPwvWvFck8/nptMhyYshEKCnyponMu8B+lBlt1d9rMbwHm4ejS+wd1fwd6P7hgAWZirfZ1lYg==}
 
   '@malept/cross-spawn-promise@2.0.0':
     resolution: {integrity: sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==}
@@ -5729,8 +5760,8 @@ packages:
       react-dom:
         optional: true
 
-  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz':
-    resolution: {integrity: sha512-97/OQao25nKhsWDp2W25giyeK3mdyJj4icRFchYF9BkXg8oHKe3h9kS2C4NJz0fNxQmyfaTf99GhfFeIE4dbxQ==, tarball: file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz}
+  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz':
+    resolution: {integrity: sha512-CpmYlnqDMysF1lJXiwA8liyTVxIl+SYBjAbmQiLTGSIeuMR1bWwS9B8CyzV6DfBB8F+T3ccZQa+Axw8Ilfgntg==, tarball: file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz}
     version: 0.2.2-t3.9
     peerDependencies:
       '@pierre/highlights': '>=0.5.1'
@@ -12600,33 +12631,41 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.0
 
-  '@betteroffice/docx@0.7.1(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/docx@0.8.0(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts': 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/fonts': 0.6.2(@betteroffice/fonts-cjk@0.6.1)
     transitivePeerDependencies:
       - '@betteroffice/fonts-cjk'
       - '@betteroffice/fonts-intl'
 
-  '@betteroffice/fonts-cjk@0.6.0': {}
+  '@betteroffice/fonts-cjk@0.6.1': {}
 
-  '@betteroffice/fonts-latin@0.6.0': {}
+  '@betteroffice/fonts-latin@0.6.1': {}
 
-  '@betteroffice/fonts@0.6.0(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/fonts-latin@0.6.2': {}
+
+  '@betteroffice/fonts@0.6.1(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts-latin': 0.6.0
+      '@betteroffice/fonts-latin': 0.6.1
     optionalDependencies:
-      '@betteroffice/fonts-cjk': 0.6.0
+      '@betteroffice/fonts-cjk': 0.6.1
 
-  '@betteroffice/pptx@0.7.1(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/fonts@0.6.2(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts': 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/fonts-latin': 0.6.2
+    optionalDependencies:
+      '@betteroffice/fonts-cjk': 0.6.1
+
+  '@betteroffice/pptx@0.8.0(@betteroffice/fonts-cjk@0.6.1)':
+    dependencies:
+      '@betteroffice/fonts': 0.6.2(@betteroffice/fonts-cjk@0.6.1)
     transitivePeerDependencies:
       - '@betteroffice/fonts-cjk'
       - '@betteroffice/fonts-intl'
 
-  '@betteroffice/xlsx@0.7.1(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/xlsx@0.8.0(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts': 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/fonts': 0.6.2(@betteroffice/fonts-cjk@0.6.1)
     transitivePeerDependencies:
       - '@betteroffice/fonts-cjk'
       - '@betteroffice/fonts-intl'
@@ -12872,7 +12911,7 @@ snapshots:
   '@e2e-dev/web@0.15.5(e2e@0.24.0(ai@7.0.187(zod@4.6.7)))':
     dependencies:
       e2e: 0.24.0(ai@7.0.187(zod@4.6.7))
-      playwright-core: 1.64.1
+      playwright-core: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
 
   '@earendil-works/pi-agent-core@1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.22.0(patch_hash=c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f))(zod@4.6.7)':
     dependencies:
@@ -13838,12 +13877,23 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.8':
     optional: true
 
-  '@legendapp/list@3.9.0(patch_hash=3946145f1f8b4abedf27b95d68b0859ecdb8c3633df7495f83052855781748ba)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@legendapp/list@3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       use-sync-external-store: 1.7.0(react@19.3.0)
     optionalDependencies:
       react-dom: 19.3.0(react@19.3.0)
+
+  '@lezer/common@1.5.7': {}
+
+  '@lezer/highlight@1.2.5':
+    dependencies:
+      '@lezer/common': 1.5.7
+
+  '@lezer/markdown@1.8.3':
+    dependencies:
+      '@lezer/common': 1.5.7
+      '@lezer/highlight': 1.2.5
 
   '@malept/cross-spawn-promise@2.0.0':
     dependencies:
@@ -14803,7 +14853,7 @@ snapshots:
       - '@shikijs/themes'
       - shiki
 
-  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz(@pierre/highlights@0.5.1)(react@19.3.0)':
+  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz(@pierre/highlights@0.5.1)(react@19.3.0)':
     optionalDependencies:
       '@pierre/highlights': 0.5.1
       react: 19.3.0
@@ -20279,11 +20329,11 @@ snapshots:
       pvutils: 1.1.5
       tslib: 2.8.1
 
-  playwright-core@1.64.1: {}
+  playwright-core@1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794): {}
 
   playwright@1.64.1:
     dependencies:
-      playwright-core: 1.64.1
+      playwright-core: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
 
   plist@3.1.0:
     dependencies:

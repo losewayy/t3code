@@ -185,7 +185,6 @@
   "c38ec1ad5100c82e": "Atualização manual necessária",
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
   "9836bb67559ddebc": "Abrir página de downloads",
-  "891983c672dc4fbe": "This T3 Code data directory is unavailable",
   "9487acbd6b483467": "This local build has no update source. Copy the details below and start T3 Code again.",
   "917ddcb32d1c8063": "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server, then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
   "7e325644fa9815b9": "Updates are unavailable in this T3 Code build."
